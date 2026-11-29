@@ -1,0 +1,1860 @@
+{
+  "name": "Reels-бот v2 (одна серия в день)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0,30 19-21 * * *"
+            }
+          ]
+        }
+      },
+      "id": "c1f372e5-92cc-45e9-8c46-6363aa458422",
+      "name": "Расписание",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://wikimedia.org/api/rest_v1/metrics/pageviews/top/ru.wikipedia/all-access/{{ $now.minus({days: 2}).toFormat('yyyy/MM/dd') }}",
+        "options": {
+          "timeout": 15000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "ReelsBot/1.0 (personal educational project)"
+            }
+          ]
+        }
+      },
+      "id": "cbab320b-15cf-44c1-943f-2dd299e4ecc7",
+      "name": "Тренды Wikipedia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// ВЕРСИЯ v2: защита от повторных запусков в один день\nconst SAFETY = ['HARM_CATEGORY_HARASSMENT','HARM_CATEGORY_HATE_SPEECH','HARM_CATEGORY_SEXUALLY_EXPLICIT','HARM_CATEGORY_DANGEROUS_CONTENT'].map(c => ({ category: c, threshold: 'BLOCK_ONLY_HIGH' }));\n\nconst RUBRICS = {\n  1: { label: 'КОСМОС', name: 'Космос', brief: 'астрономия, планеты, космические миссии, чёрные дыры, загадки Вселенной; научный факт или тайна космоса', stock: '\"night sky stars\", \"galaxy nebula\", \"planet space\", \"telescope observatory\", \"rocket launch\", \"moon surface\"', archive: true, tags: '#космос #вселенная #наука #астрономия #nasa' },\n  2: { label: 'ТАЙНА', name: 'История', brief: 'загадки и тайны прошлого, исторические события и личности, археологические находки', stock: '\"old european street\", \"ancient stone ruins\", \"old book pages\", \"medieval castle\", \"museum exhibit\", \"old map\"', archive: true, tags: '#история #тайны #археология #факты #интересное' },\n  3: { label: 'АВТОСПОРТ', name: 'Автоспорт', brief: 'Формула-1, ралли, кольцевые гонки; легендарные гонки и пилоты, рекорды, технологии болидов, громкие моменты, свежие новости автоспорта если они есть в списке заголовков', stock: '\"race car track\", \"formula racing car\", \"car speed road\", \"pit stop mechanics\", \"racing circuit\", \"car engine\"', archive: false, tags: '#автоспорт #формула1 #гонки #f1 #скорость' },\n  4: { label: 'КИНО', name: 'Новинки кино и сериалов', brief: 'свежие громкие премьеры фильмов и сериалов (ориентируйся на тренды Википедии и заголовки): о чём, чем интересно, что обсуждают зрители; без спойлеров', stock: '\"cinema movie theater\", \"film clapperboard\", \"popcorn cinema\", \"watching tv living room\", \"movie projector\", \"audience theater\"', archive: false, tags: '#кино #сериалы #новинки #премьера #чтопосмотреть' },\n  5: { label: 'МУЛЬТ', name: 'Мультфильмы', brief: 'интересные факты о мультфильмах и анимации, как их создают, история анимации, свежие мультновинки', stock: '\"animation drawing\", \"colorful cartoon art\", \"pencil drawing animation\", \"children watching tv\", \"toys colorful\", \"paint brush colors\"', archive: false, tags: '#мультфильмы #анимация #мульты #интересно #факты' },\n  6: { label: 'ПОЕДИНОК', name: 'Спорт: UFC, топ поединков', brief: 'самые яркие и легендарные поединки UFC и ММА: кто с кем, как развивался бой, чем запомнился; только достоверно известные факты', stock: '\"boxing ring\", \"martial arts fight\", \"boxing gloves\", \"fighter training gym\", \"arena crowd\", \"punching bag\"', archive: false, tags: '#ufc #mma #бои #единоборства #спорт' },\n  8: { label: 'МЕСТО', name: 'Странные места Земли', brief: 'необычные города, острова, природные аномалии и странные места мира; обязательно история или загадка места: как возникло, почему такое, что там происходило (не просто «красиво»); показывай места реальными фотографиями', stock: '\"aerial city view\", \"island coast\", \"desert landscape\", \"mountain village\", \"old town street\", \"volcano landscape\"', archive: true, archiveMax: 6, tags: '#странныеместа #путешествия #тайны #география #мир' },\n  9: { label: 'КАРТА', name: 'Карты и факты', brief: 'карты и география с историей: почему страна или регион имеет такую форму, как рисовались и менялись границы, старые карты и договоры, неожиданные факты о границах; показывай старые карты, документы и гравюры', stock: '\"old map\", \"globe\", \"compass\", \"old book pages\", \"paper map table\", \"world map globe\"', archive: true, archiveMax: 6, tags: '#карты #география #история #факты #интересное' },\n  7: { label: 'НОВОСТЬ', name: 'Жаркая мировая новость', brief: 'самая громкая мировая новость за последние сутки, выбранная из списка свежих заголовков; строго нейтрально, только факты из заголовков, без оценок, домыслов, пропаганды и жестоких подробностей; формулировки вроде «сообщают СМИ»', stock: '\"city skyline\", \"newspaper reading\", \"crowd people walking\", \"world map globe\", \"news studio\", \"city traffic night\"', archive: false, tags: '#новости #мир #главное #сегодня #события' }\n};\nconst wd = $now.setZone('Europe/Moscow').weekday;\nconst rubric = wd === 7 ? RUBRICS[9] : RUBRICS[8];   // выходные: суббота «Странные места Земли», воскресенье «Карты и факты»\n\nlet state = {};\ntry { state = $input.first().json || {}; if (state.error) state = {}; } catch (e) {}\nconst used = (state.used || []).slice(-60);\nconst todayMsk = $now.setZone('Europe/Moscow').toFormat('yyyy-MM-dd');\n// Запуски по расписанию каждые 30 минут с 19:00 до 21:30 служат повторными попытками: если ролик за сегодня уже собран, ничего не делаем\nconst isManualRun = ['test', 'manual'].includes($execution.mode);\nif (!isManualRun && state.last_date === todayMsk) return [];\nconst hourMsk = $now.setZone('Europe/Moscow').hour;\nconst seriesMode = wd <= 5;   // пн-пт: серия «Дела» (одно дело = рабочая неделя), сб-вс: рубрики\nconst SERIES_TOTAL = 5;\nconst prevSeries = state.series || null;\nconst continuing = !!(prevSeries && prevSeries.ep < (prevSeries.total || SERIES_TOTAL));\nconst episode = continuing ? prevSeries.ep + 1 : 1;\nconst caseNo = continuing ? prevSeries.case_no : ((prevSeries && prevSeries.case_no) || 0) + 1;\nconst NUM = ['ноль','один','два','три','четыре','пять','шесть','семь','восемь','девять','десять','одиннадцать','двенадцать','тринадцать','четырнадцать','пятнадцать','шестнадцать','семнадцать','восемнадцать','девятнадцать','двадцать','двадцать один','двадцать два','двадцать три','двадцать четыре','двадцать пять','двадцать шесть','двадцать семь','двадцать восемь','двадцать девять','тридцать'];\nconst ORD = ['', 'первая', 'вторая', 'третья', 'четвёртая', 'пятая', 'шестая'];\nconst caseWords = NUM[caseNo] || String(caseNo);\nconst THEMES = ['загадка истории (исчезнувшие экспедиции и корабли, нераскрытые события прошлого)', 'космическая загадка (миссии, странные сигналы, аномалии, катастрофы)', 'загадка места на Земле (аномалия, заброшенный город, остров, необъяснимое явление)'];\nlet titles = [];\ntry {\n  const arts = $('Тренды Wikipedia').first().json.items[0].articles;\n  titles = arts.map(a => a.article.replace(/_/g, ' '))\n    .filter(t => !t.includes(':') && t !== 'Заглавная страница' && t !== 'Служебная').slice(0, 50);\n} catch (e) {}\nlet news = [];\ntry {\n  const xml = String($('Свежие заголовки (RSS)').first().json.data || '');\n  const re = /<item>[\\s\\S]*?<title>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/title>/g;\n  let m;\n  while ((m = re.exec(xml)) && news.length < 40) {\n    news.push(m[1].replace(/&quot;/g, '\"').replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, \"'\").replace(/&lt;|&gt;/g, '').trim());\n  }\n} catch (e) {}\nlet system = 'Ты — шеф-редактор и сценарист русскоязычного канала коротких видео (Instagram Reels). Канал выходит по рубрикам. РУБРИКА СЕГОДНЯ: «' + rubric.name + '» — ' + rubric.brief + '.\\n\\n'\n + 'Твоя работа в два этапа:\\n'\n + '1. Выбери ОДНУ тему строго в рамках сегодняшней рубрики. Списки популярных статей Википедии и свежих заголовков — это сигнал интереса аудитории и источник свежих фактов: используй подходящие. Если подходящей темы там нет, выбери интересную вечнозелёную тему рубрики сам. Не повторяй уже использованные темы и избегай похожих ракурсов: сегодня выходит два ролика.\\n'\n + '2. Напиши сценарий ролика на 30–45 секунд.\\n\\n'\n + 'Правила сценария:\\n'\n + '- 6–8 сцен. Одна сцена = 1–2 коротких предложения (до 25 слов), это текст озвучки.\\n'\n + '- Сцена 1 — хук: интригующий вопрос или неожиданный факт, до 12 слов. Никаких «Привет» и «Сегодня мы расскажем».\\n'\n + '- Дальше: нарастание интереса, ключевой факт, неожиданный поворот, вывод.\\n'\n + '- Последняя сцена: короткий вывод и призыв «Подписывайся, чтобы не пропустить следующий выпуск».\\n'\n + '- Только проверенные факты. Не выдумывай цифры, даты, счёт, рейтинги, сборы, цитаты, имена. Если не уверен в детали, не упоминай её или скажи осторожно («по данным СМИ», «считается»). Для новостей используй только то, что есть в списке свежих заголовков.\\n'\n + '- Запрещено: теории заговора, псевдонаука, медицинские советы, оскорбления, призывы к насилию, пропаганда, жестокие подробности. Политика допустима только в рубрике «Жаркая мировая новость» и только нейтрально, фактами, без оценок и призывов.\\n'\n + '- Пиши так, как произносится: числа, годы и сокращения словами в правильном падеже (например: «в тысяча пятьсот восемнадцатом году», а не «в 1518 году»), без эмодзи, ударений и скобок.\\n'\n + '- search_query: 2–3 слова НА АНГЛИЙСКОМ — то, что камера буквально снимает в этой сцене, для поиска стокового видео. Только конкретные видимые предметы и места, которые точно есть в стоках. Примеры для этой рубрики: ' + rubric.stock + '. Запрещены абстракции (\\\"mystery\\\", \\\"secret\\\", \\\"history\\\"), имена людей, бренды и названия событий.\\n'\n + '- search_query_alt: запасной запрос, проще и общеупотребительнее (1–2 слова), например \\\"city\\\", \\\"nature\\\", \\\"people\\\".\\n'\n + '- subject_en: главный объект темы НА АНГЛИЙСКОМ, 1–3 слова, так, как он называется в Википедии (например \\\"Mary Celeste\\\", \\\"Dyatlov Pass incident\\\", \\\"Voynich manuscript\\\"). Одно и то же для всего ролика.\\n'\n + '- archive_query: ЖЁСТКОЕ ПРАВИЛО — картинка в видео должна показывать именно тему ролика, никаких посторонних кадров. Для КАЖДОЙ сцены дай 2–4 слова НА АНГЛИЙСКОМ для поиска реальной фотографии, документа, карты или иллюстрации на Wikimedia Commons: в запросе обязательно название объекта темы (например \\\"Mary Celeste ship\\\", \\\"Dyatlov Pass tent\\\", \\\"Dyatlov group photograph\\\") плюс то, что должно быть видно в этой сцене. Запрещены общие запросы без названия объекта (\\\"old ship\\\", \\\"forest\\\", \\\"snow\\\", \\\"mountain\\\"). Если для сцены нет известного реального изображения, пиши пустую строку \\\"\\\": тогда покажут другой кадр по этой же теме или карточку с текстом. Не выдумывай: только то, что точно существует.\\n'\n + '- card_text: короткая фраза по смыслу сцены на русском, до 45 символов, для текстовой карточки, если картинки не нашлось.\\n'\n + '- caption: 1–2 предложения с интригой для подписи, до 250 символов.\\n'\n + '- cover_title: заголовок для обложки, 2–4 слова, до 28 символов, без точки (например: \"Перевал Дятлова\"); cover_sub: интригующий вопрос для обложки до 45 символов.\\n'\n + '- hashtags: 6–8 штук, смесь русских и английских, без пробелов внутри, с символом #. Основа: ' + rubric.tags + '.\\n\\n'\n + '- engage: объект для общения со зрителями. pinned — закреплённый комментарий автора под роликом (до 200 символов, вопрос зрителям по теме этого ролика); replies — ровно 5 готовых ответов автора на типичные комментарии именно под ЭТИМ роликом, каждый как {\\\"q\\\":\\\"какой комментарий оставит зритель\\\",\\\"a\\\":\\\"ответ автора, 1–2 живых предложения без россыпи эмодзи\\\"}. Во ВСЕХ текстовых полях JSON (text, caption, cover_sub, q, a и других) используй только кавычки-ёлочки «», никогда обычные двойные кавычки. В ответах только проверенные факты, без выдумок; если зритель мог бы спросить про спорную деталь, ответ честно называет её версией.\\n'\n + 'Ответ — только JSON без пояснений и markdown:\\n'\n + '{\\\"topic\\\":\\\"...\\\",\\\"subject_en\\\":\\\"...\\\",\\\"cover_title\\\":\\\"...\\\",\\\"cover_sub\\\":\\\"...\\\",\\\"scenes\\\":[{\\\"text\\\":\\\"...\\\",\\\"search_query\\\":\\\"...\\\",\\\"search_query_alt\\\":\\\"...\\\",\\\"archive_query\\\":\\\"\\\",\\\"card_text\\\":\\\"...\\\"}],\\\"caption\\\":\\\"...\\\",\\\"hashtags\\\":[\\\"#...\\\"],\\\"engage\\\":{\\\"pinned\\\":\\\"...\\\",\\\"replies\\\":[{\\\"q\\\":\\\"...\\\",\\\"a\\\":\\\"...\\\"}]}}';\nlet user = 'Рубрика: ' + rubric.name + '\\n\\nПопулярные статьи Википедии за последние дни (сигнал интереса):\\n'\n  + (titles.length ? titles.join(', ') : '(данные недоступны)')\n  + '\\n\\nСвежие новостные заголовки:\\n'\n  + (news.length ? news.join('\\n') : '(данные недоступны)')\n  + '\\n\\nУже использованные темы (не повторять):\\n'\n  + (used.length ? used.join('; ') : '(пока нет)')\n  + '\\n\\nВыбери тему рубрики и напиши сценарий.';\nlet rubricName = rubric.name;\nif (seriesMode) {\n  const cases = (state.cases || []).slice(-40);\n  rubricName = 'Дело №' + caseNo + ', серия ' + episode + ' из ' + SERIES_TOTAL + ' (расследование загадки)';\n  const isFinal = episode === SERIES_TOTAL;\n  system = 'Ты — шеф-редактор и сценарист русскоязычного канала коротких видео (Instagram Reels). Канал ведёт сериал-расследование «Дело №…»: каждое дело — одна реальная загадка (необъяснённое событие, исчезновение, находка, артефакт, аномалия), которую разбирают в ' + SERIES_TOTAL + ' сериях по 30–45 секунд. Зритель возвращается за продолжением, поэтому каждая серия оставляет крючок.\\n\\n'\n   + 'СЕГОДНЯ: Дело номер ' + caseWords + ', серия ' + ORD[episode] + ' из ' + NUM[SERIES_TOTAL] + '.\\n\\n'\n   + (episode === 1\n     ? 'Задача: начни НОВОЕ дело. Тема этого дела: ' + THEMES[(caseNo - 1) % 3] + '. Выбери реальную, хорошо задокументированную загадку, о которой достоверно известны основные факты (не выдумывай и не бери сомнительные страшилки). Не повторяй уже разобранные дела. Составь план из ' + SERIES_TOTAL + ' серий (поле plan): для каждой серии одна строка — что раскрывает и каким крючком заканчивается; серия ' + SERIES_TOTAL + ' — финал со всеми версиями. Затем напиши серию 1: завязка, почему это загадка, что известно, и в конце — вопрос без ответа.\\n'\n     : 'Задача: продолжи дело «' + prevSeries.case_title + '». План дела:\\n' + (prevSeries.plan || []).map((x, i) => (i + 1) + '. ' + x).join('\\n') + '\\nЧто было в прошлой серии: ' + (prevSeries.recap || '(нет данных)') + '\\nНапиши серию ' + episode + ' строго по плану. Не пересказывай прошлое дольше одной фразы.\\n')\n   + (isFinal\n     ? 'Это ФИНАЛ: что известно достоверно, главные версии (подавай их как версии), что осталось неразгаданным. Спроси зрителей, какая версия им ближе. В последней сцене анонсируй: «Скоро новое дело».\\n'\n     : 'В последней сцене: интригующий вопрос или поворот без ответа и фраза «Продолжение в следующей серии. Подписывайся, чтобы не пропустить».\\n')\n   + '\\nПравила сценария:\\n'\n   + '- 6–8 сцен. Одна сцена = 1–2 коротких предложения (до 25 слов), это текст озвучки.\\n'\n   + '- Сцена 1 начинается с фразы «Дело номер ' + caseWords + '. Серия ' + ORD[episode] + '.» и сразу интригующий хук. Дальше нарастание интереса: факт, деталь, поворот.\\n'\n   + '- Только проверенные факты. Не выдумывай цифры, даты, имена, цитаты, свидетелей, документы. Версии и гипотезы подавай как версии («существует версия», «историки спорят»). Если не уверен в детали, не упоминай её.\\n'\n   + '- Запрещены: теории заговора, псевдонаука, медицинские советы, оскорбления, пропаганда, жестокие подробности.\\n'\n   + '- Пиши так, как произносится: числа, годы и сокращения словами в правильном падеже, без эмодзи, ударений и скобок.\\n'\n   + '- search_query: 2–3 слова НА АНГЛИЙСКОМ — то, что камера буквально снимает в сцене. Только конкретные видимые предметы и места, которые есть в стоках: \\\"old european street\\\", \\\"ancient stone ruins\\\", \\\"foggy forest\\\", \\\"old book pages\\\", \\\"dark corridor\\\", \\\"night city\\\", \\\"ocean waves\\\", \\\"desert landscape\\\", \\\"old map\\\", \\\"candle flame\\\", \\\"telescope observatory\\\". Запрещены абстракции (\\\"mystery\\\", \\\"secret\\\"), имена и названия событий.\\n'\n   + '- search_query_alt: запасной запрос проще (1–2 слова), например \\\"city\\\", \\\"forest\\\", \\\"ocean\\\".\\n'\n   + '- subject_en: главный объект темы НА АНГЛИЙСКОМ, 1–3 слова, так, как он называется в Википедии (например \\\"Mary Celeste\\\", \\\"Dyatlov Pass incident\\\", \\\"Voynich manuscript\\\"). Одно и то же для всего ролика.\\n'\n   + '- archive_query: ЖЁСТКОЕ ПРАВИЛО — картинка в видео должна показывать именно тему ролика, никаких посторонних кадров. Для КАЖДОЙ сцены дай 2–4 слова НА АНГЛИЙСКОМ для поиска реальной фотографии, документа, карты или иллюстрации на Wikimedia Commons: в запросе обязательно название объекта темы (например \\\"Mary Celeste ship\\\", \\\"Dyatlov Pass tent\\\", \\\"Dyatlov group photograph\\\") плюс то, что должно быть видно в этой сцене. Запрещены общие запросы без названия объекта (\\\"old ship\\\", \\\"forest\\\", \\\"snow\\\", \\\"mountain\\\"). Если для сцены нет известного реального изображения, пиши пустую строку \\\"\\\": тогда покажут другой кадр по этой же теме или карточку с текстом. Не выдумывай: только то, что точно существует.\\n'\n   + '- card_text: короткая фраза по смыслу сцены на русском, до 45 символов, для текстовой карточки, если картинки не нашлось.\\n'\n   + '- caption: 1–2 предложения с интригой, до 250 символов.\\n'\n   + '- cover_title: название дела для обложки, 2–4 слова, до 28 символов, без точки; cover_sub: интригующий вопрос серии до 45 символов.\\n'\n   + '- hashtags: 6–8 штук, смесь русских и английских, без пробелов внутри, с символом #.\\n'\n   + '- recap: 2–3 предложения — что рассказано в этой серии и на чём остановились (для следующей серии).\\n\\n'\n   + '- engage: объект для общения со зрителями. pinned — закреплённый комментарий автора под роликом (до 200 символов, вопрос зрителям по теме этого ролика); replies — ровно 5 готовых ответов автора на типичные комментарии именно под ЭТИМ роликом, каждый как {\\\"q\\\":\\\"какой комментарий оставит зритель\\\",\\\"a\\\":\\\"ответ автора, 1–2 живых предложения без россыпи эмодзи\\\"}. Во ВСЕХ текстовых полях JSON (text, caption, cover_sub, q, a и других) используй только кавычки-ёлочки «», никогда обычные двойные кавычки. В ответах только проверенные факты, без выдумок; если зритель мог бы спросить про спорную деталь, ответ честно называет её версией.\\n'\n + 'Ответ — только JSON без пояснений и markdown:\\n'\n   + '{\\\"topic\\\":\\\"...\\\",\\\"subject_en\\\":\\\"...\\\",\\\"cover_title\\\":\\\"...\\\",\\\"cover_sub\\\":\\\"...\\\",\\\"case_title\\\":\\\"короткое название дела\\\",\\\"plan\\\":[\\\"...\\\"],\\\"recap\\\":\\\"...\\\",\\\"scenes\\\":[{\\\"text\\\":\\\"...\\\",\\\"search_query\\\":\\\"...\\\",\\\"search_query_alt\\\":\\\"...\\\",\\\"archive_query\\\":\\\"\\\",\\\"card_text\\\":\\\"...\\\"}],\\\"caption\\\":\\\"...\\\",\\\"hashtags\\\":[\\\"#...\\\"],\\\"engage\\\":{\\\"pinned\\\":\\\"...\\\",\\\"replies\\\":[{\\\"q\\\":\\\"...\\\",\\\"a\\\":\\\"...\\\"}]}}';\n  user = 'Уже разобранные дела (не повторять): ' + (cases.length ? cases.join('; ') : '(пока нет)')\n    + '\\n\\nНапиши серию ' + episode + ' дела номер ' + caseNo + '.';\n}\nconst STR = { type: 'STRING' };\nconst SCENE_SCHEMA = { type: 'OBJECT', properties: { text: { type: 'STRING' }, search_query: { type: 'STRING' }, search_query_alt: { type: 'STRING' }, archive_query: { type: 'STRING' }, card_text: { type: 'STRING' } }, required: ['text', 'search_query'] };\n// Строгая схема ответа: Gemini обязан вернуть корректный JSON (кавычки и скобки экранирует сам)\nconst SCRIPT_SCHEMA = { type: 'OBJECT', properties: {\n  topic: STR, subject_en: STR, cover_title: STR, cover_sub: STR, case_title: STR,\n  plan: { type: 'ARRAY', items: STR }, recap: STR,\n  scenes: { type: 'ARRAY', items: SCENE_SCHEMA },\n  caption: STR, hashtags: { type: 'ARRAY', items: STR },\n  engage: { type: 'OBJECT', properties: { pinned: STR, replies: { type: 'ARRAY', items: { type: 'OBJECT', properties: { q: STR, a: STR }, required: ['q', 'a'] } } } }\n}, required: ['topic', 'scenes', 'caption', 'hashtags'] };\nconst mkBody = (schema) => ({\n  systemInstruction: { parts: [{ text: system + '\\n\\nВсё излагай СВОИМИ СЛОВАМИ. Не цитируй дословно книги, статьи, Википедию, песни и стихи: ни целых абзацев, ни длинных фраз.' }] },\n  contents: [{ role: 'user', parts: [{ text: user }] }],\n  safetySettings: SAFETY,\n  generationConfig: Object.assign({ temperature: 0.9, maxOutputTokens: 8192, responseMimeType: 'application/json' }, schema ? { responseSchema: SCRIPT_SCHEMA } : {})\n});\n// body — со строгой схемой; bodyPlain — запасной вариант без схемы (для запасной модели)\nreturn [{ json: { rubric: rubricName, label: rubric.label, mode: seriesMode ? 'series' : 'rubric', episode, total: SERIES_TOTAL, case_no: caseNo, state, headlines: news.slice(0, 40), body: mkBody(true), bodyPlain: mkBody(false) } }];\n"
+      },
+      "id": "584d545f-6536-476e-9b54-54af42b6437a",
+      "name": "Подготовка запроса",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}:generateContent",
+        "options": {
+          "timeout": 120000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "77d20769-8863-44c4-807e-b00f91d91745",
+      "name": "Gemini: сценарий",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const SAFETY = ['HARM_CATEGORY_HARASSMENT','HARM_CATEGORY_HATE_SPEECH','HARM_CATEGORY_SEXUALLY_EXPLICIT','HARM_CATEGORY_DANGEROUS_CONTENT'].map(c => ({ category: c, threshold: 'BLOCK_ONLY_HIGH' }));\nfunction repairQuotes(s) {\n  // чинит неэкранированные \" внутри строковых значений: настоящая закрывающая кавычка\n  // стоит перед : } ] или перед запятой, за которой начинается новое значение\n  let out = '', inStr = false;\n  const nextNon = (i) => { while (i < s.length && /\\s/.test(s[i])) i++; return i; };\n  for (let i = 0; i < s.length; i++) {\n    const ch = s[i];\n    if (!inStr) { out += ch; if (ch === '\"') inStr = true; continue; }\n    if (ch === '\\\\') { out += ch + (s[i + 1] || ''); i++; continue; }\n    if (ch !== '\"') { out += ch; continue; }\n    const j = nextNon(i + 1), c = s[j];\n    let closing = j >= s.length || c === ':' || c === '}' || c === ']';\n    if (!closing && c === ',') { const d = s[nextNon(j + 1)]; closing = d === undefined || /[\"{\\[\\-0-9tfn]/.test(d); }\n    if (closing) { out += ch; inStr = false; } else { out += '\\\\\"'; }\n  }\n  return out;\n}\nfunction balance(s) {\n  // дописывает пропущенные закрывающие скобки (Gemini иногда забывает последнюю })\n  const st = []; let inStr = false;\n  for (let i = 0; i < s.length; i++) {\n    const ch = s[i];\n    if (inStr) { if (ch === '\\\\') i++; else if (ch === '\"') inStr = false; continue; }\n    if (ch === '\"') inStr = true;\n    else if (ch === '{') st.push('}');\n    else if (ch === '[') st.push(']');\n    else if (ch === '}' || ch === ']') { if (st.length && st[st.length - 1] === ch) st.pop(); }\n  }\n  if (inStr) return s; // оборванная строка: не чиним, пусть будет ошибка\n  return s + st.reverse().join('');\n}\nfunction cutEngage(x) {\n  // блок engage (комментарии) необязателен: если он сломан, вырезаем его\n  const k = x.search(/,\\s*\"engage\"\\s*:\\s*\\{/);\n  if (k < 0) return null;\n  let depth = 0, end = -1, inStr = false;\n  for (let i = x.indexOf('{', k); i < x.length; i++) {\n    const ch = x[i];\n    if (inStr) { if (ch === '\\\\') i++; else if (ch === '\"') inStr = false; continue; }\n    if (ch === '\"') inStr = true;\n    else if (ch === '{') depth++;\n    else if (ch === '}') { depth--; if (depth === 0) { end = i; break; } }\n  }\n  return x.slice(0, k) + (end >= 0 ? x.slice(end + 1) : '');\n}\nfunction parse(res) {\n  const cand = res.candidates && res.candidates[0];\n  if (cand && cand.finishReason === 'MAX_TOKENS') throw new Error('ответ обрезан по длине (MAX_TOKENS)');\n  const t = (cand && cand.content && cand.content.parts || []).map(p => p.text || '').join('');\n  const raw = t.replace(/```json|```/g, '').trim();\n  const a = raw.indexOf('{');\n  if (a < 0) throw new Error('в ответе нет JSON');\n  const b = raw.lastIndexOf('}');\n  const bases = [];\n  if (b > a) bases.push(raw.slice(a, b + 1));\n  bases.push(raw.slice(a));\n  const clean = x => x.replace(/[\\u0000-\\u001f]+/g, ' ');\n  const noComma = x => x.replace(/,(\\s*[}\\]])/g, '$1');\n  let lastErr = null, lastStr = bases[0];\n  const attempt = (x, dropped) => {\n    try { const r = JSON.parse(x); if (dropped) r.engage_dropped = true; return r; }\n    catch (e) { lastErr = e; lastStr = x; return null; }\n  };\n  for (const base of bases) {\n    const c1 = noComma(clean(base));\n    const variants = [base, c1, balance(c1), balance(repairQuotes(c1))];\n    for (const v of variants) { const r = attempt(v, false); if (r) return r; }\n    for (const v of variants) {\n      const y = cutEngage(v); if (!y) continue;\n      for (const z of [y, balance(y), balance(repairQuotes(noComma(y)))]) { const r = attempt(z, true); if (r) return r; }\n    }\n  }\n  // последний шанс: всё после сцен (комментарии, хэштеги, подпись) необязательно. Обрезаем текст перед этими полями\n  // с конца к началу и достраиваем скобки, чтобы сохранить как можно больше\n  for (const base of bases) {\n    const cuts = [];\n    const re = /,\\s*\"(engage|hashtags|caption|recap|plan)\"\\s*:/g;\n    let mm;\n    while ((mm = re.exec(base))) cuts.push(mm.index);\n    for (const idx of cuts.reverse()) {\n      const head = noComma(clean(base.slice(0, idx)));\n      for (const z of [balance(head), balance(repairQuotes(head))]) {\n        const r = attempt(z, true);\n        if (r && Array.isArray(r.scenes) && r.scenes.length >= 3) return r;\n      }\n    }\n  }\n  const m = /(?:position|позиции)\\s+(\\d+)/.exec(String(lastErr && lastErr.message));\n  const pos = m ? +m[1] : lastStr.length;\n  throw new Error('bad json: …' + lastStr.slice(Math.max(0, pos - 50), pos + 30) + '…');\n}\nfunction why(res) {\n  try {\n    return (res.error && res.error.message) || (res.promptFeedback && res.promptFeedback.blockReason)\n      || (res.candidates && res.candidates[0] && res.candidates[0].finishReason) || 'пустой ответ';\n  } catch (e) { return 'неизвестно'; }\n}\n// Приводим сцены к нужному виду: лишнее убираем, пропущенное достраиваем, чтобы мелкая неточность Gemini не убивала запуск\nfunction normScenes(s) {\n  if (!Array.isArray(s)) return s;\n  const str = v => (typeof v === 'string' ? v.trim() : (v == null || typeof v === 'object' ? '' : String(v)));\n  // запрос с «залипшими» повторами символов (сбой Gemini) считаем мусором\n  const junk = v => /(.{1,3})\\1{4,}/.test(v) || /[^\\p{L}\\p{N}\\s.,'’:;()\\-]{3,}/u.test(v);\n  const q = v => { v = str(v); return v && !junk(v) ? v.slice(0, 120) : ''; };\n  let out = s.filter(x => x && typeof x === 'object' && str(x.text)).map(x => {\n    const alt = q(x.search_query_alt);\n    return Object.assign({}, x, { text: str(x.text), search_query: q(x.search_query) || alt || 'history', search_query_alt: alt, archive_query: q(x.archive_query), card_text: str(x.card_text) });\n  });\n  if (out.length > 12) out = out.slice(0, 11).concat(out.slice(-1)); // оставляем начало и финальный крючок\n  return out;\n}\nfunction unwrap(r) {\n  if (r && !Array.isArray(r.scenes)) {\n    for (const k of ['script', 'result', 'data', 'сценарий']) if (r[k] && Array.isArray(r[k].scenes)) return r[k];\n  }\n  return r;\n}\nfunction validScenes(s) {\n  return Array.isArray(s) && s.length >= 4 && s.length <= 12\n    && s.every(x => x && typeof x.text === 'string' && x.text.trim() && typeof x.search_query === 'string');\n}\nlet script;\ntry { script = parse($input.first().json); } catch (e) { throw new Error('Gemini вернул нечитаемый сценарий (причина: ' + why($input.first().json) + '; ' + String(e.message).slice(0, 220) + ')'); }\nscript = unwrap(script);\nscript.scenes = normScenes(script.scenes);\nif (!validScenes(script.scenes)) throw new Error('Gemini вернул некорректный сценарий (сцен: ' + (Array.isArray(script.scenes) ? script.scenes.length : 'нет') + ', нужно от 4 до 12; поля: ' + Object.keys(script).join(',').slice(0, 120) + ')');\nconst prep = $('Подготовка запроса').first().json;\nconst system = 'Ты — строгий редактор и фактчекер. Тебе дают сценарий короткого видео на русском языке для рубрики «' + prep.rubric + '».\\n'\n + 'Проверь: 1) фактическую точность; 2) нет ли выдуманных цифр, дат, счёта, рейтингов, сборов, имён, цитат; 3) гипотезы и слухи не поданы как факты; 4) нет запрещённого: теории заговора, псевдонаука, медицинские советы, оскорбления, призывы к насилию, пропаганда, жестокие подробности; политика допустима только в рубрике «Жаркая мировая новость» и только нейтрально, фактами, без оценок; 5) текст легко озвучивается, без эмодзи и сокращений.\\n'\n + 'Для рубрик про кино, сериалы, мультфильмы, спорт и новости: любые детали (даты, счёт, раунды, время, кассовые сборы, составы), в которых ты не уверен, удали или замени осторожной формулировкой. Для новостей опирайся только на этот список свежих заголовков (других источников нет):\\n' + (prep.headlines || []).join('\\n') + '\\n'\n + 'Если это серия расследования («Дело номер…»): версии должны подаваться как версии, не как установленные факты; не выдумывай свидетелей, документы, цитаты; сохрани первую фразу «Дело номер… Серия…» и крючок в последней сцене.\\n'\n + 'Исправь сценарий: удали или смягчи сомнительные утверждения, сохрани структуру (6–8 сцен, хук первой сценой, призыв подписаться в конце) и поля search_query, search_query_alt, archive_query, card_text. Если archive_query относится к выдуманному или сомнительному объекту, замени его пустой строкой. Не заменяй archive_query общими запросами без названия объекта темы: картинки в ролике должны показывать именно тему. Числа и годы запиши словами в правильном падеже.\\n'\n + 'Оцени риск: \\\"low\\\" — после твоих правок все факты надёжны; \\\"high\\\" — тема построена на недостоверном или спорном материале, спасти нельзя. Поле reject: true ставь ТОЛЬКО если тема целиком построена на выдумке, опасном или запрещённом материале и переписыванием её не спасти; если ты хоть что-то исправил (факты, формулировки, поисковые запросы, повторы символов) — reject: false. Если ты просто поправил факты, формулировки или лишнее — это \\\"low\\\". В поле issues перечисляй только то, что относится к тексту сцен; ссылок и источников в сценарии нет, их не выдумывай.\\n'\n + 'Ответ — только JSON:\\n'\n + '{\\\"risk\\\":\\\"low|high\\\",\\\"reject\\\":false,\\\"issues\\\":[\\\"что было не так\\\"],\\\"topic\\\":\\\"...\\\",\\\"scenes\\\":[{\\\"text\\\":\\\"...\\\",\\\"search_query\\\":\\\"...\\\",\\\"search_query_alt\\\":\\\"...\\\",\\\"archive_query\\\":\\\"\\\",\\\"card_text\\\":\\\"...\\\"}],\\\"caption\\\":\\\"...\\\",\\\"hashtags\\\":[\\\"#...\\\"]}';\nconst STR = { type: 'STRING' };\nconst QA_SCHEMA = { type: 'OBJECT', properties: {\n  risk: { type: 'STRING', enum: ['low', 'high'] }, reject: { type: 'BOOLEAN' }, issues: { type: 'ARRAY', items: STR }, topic: STR,\n  scenes: { type: 'ARRAY', items: { type: 'OBJECT', properties: { text: { type: 'STRING' }, search_query: { type: 'STRING' }, search_query_alt: { type: 'STRING' }, archive_query: { type: 'STRING' }, card_text: { type: 'STRING' } }, required: ['text', 'search_query'] } },\n  caption: STR, hashtags: { type: 'ARRAY', items: STR }\n}, required: ['risk', 'reject', 'scenes'] };\nconst mkBody = (schema) => ({\n  systemInstruction: { parts: [{ text: system }] },\n  contents: [{ role: 'user', parts: [{ text: 'Проверь и исправь сценарий:\\n' + JSON.stringify(script) }] }],\n  safetySettings: SAFETY,\n  generationConfig: Object.assign({ temperature: 0.2, maxOutputTokens: 8192, responseMimeType: 'application/json' }, schema ? { responseSchema: QA_SCHEMA } : {})\n});\nreturn [{ json: { script, body: mkBody(true), bodyPlain: mkBody(false) } }];"
+      },
+      "id": "65590c7c-fd67-47d3-a7d7-003689348bcf",
+      "name": "Разбор сценария",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_QA_MODEL || $env.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}:generateContent",
+        "options": {
+          "timeout": 120000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "42bdf1cf-6861-4f54-a590-1ad14f1c7b86",
+      "name": "Gemini: проверка фактов",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "function repairQuotes(s) {\n  // чинит неэкранированные \" внутри строковых значений: настоящая закрывающая кавычка\n  // стоит перед : } ] или перед запятой, за которой начинается новое значение\n  let out = '', inStr = false;\n  const nextNon = (i) => { while (i < s.length && /\\s/.test(s[i])) i++; return i; };\n  for (let i = 0; i < s.length; i++) {\n    const ch = s[i];\n    if (!inStr) { out += ch; if (ch === '\"') inStr = true; continue; }\n    if (ch === '\\\\') { out += ch + (s[i + 1] || ''); i++; continue; }\n    if (ch !== '\"') { out += ch; continue; }\n    const j = nextNon(i + 1), c = s[j];\n    let closing = j >= s.length || c === ':' || c === '}' || c === ']';\n    if (!closing && c === ',') { const d = s[nextNon(j + 1)]; closing = d === undefined || /[\"{\\[\\-0-9tfn]/.test(d); }\n    if (closing) { out += ch; inStr = false; } else { out += '\\\\\"'; }\n  }\n  return out;\n}\nfunction balance(s) {\n  // дописывает пропущенные закрывающие скобки (Gemini иногда забывает последнюю })\n  const st = []; let inStr = false;\n  for (let i = 0; i < s.length; i++) {\n    const ch = s[i];\n    if (inStr) { if (ch === '\\\\') i++; else if (ch === '\"') inStr = false; continue; }\n    if (ch === '\"') inStr = true;\n    else if (ch === '{') st.push('}');\n    else if (ch === '[') st.push(']');\n    else if (ch === '}' || ch === ']') { if (st.length && st[st.length - 1] === ch) st.pop(); }\n  }\n  if (inStr) return s; // оборванная строка: не чиним, пусть будет ошибка\n  return s + st.reverse().join('');\n}\nfunction cutEngage(x) {\n  // блок engage (комментарии) необязателен: если он сломан, вырезаем его\n  const k = x.search(/,\\s*\"engage\"\\s*:\\s*\\{/);\n  if (k < 0) return null;\n  let depth = 0, end = -1, inStr = false;\n  for (let i = x.indexOf('{', k); i < x.length; i++) {\n    const ch = x[i];\n    if (inStr) { if (ch === '\\\\') i++; else if (ch === '\"') inStr = false; continue; }\n    if (ch === '\"') inStr = true;\n    else if (ch === '{') depth++;\n    else if (ch === '}') { depth--; if (depth === 0) { end = i; break; } }\n  }\n  return x.slice(0, k) + (end >= 0 ? x.slice(end + 1) : '');\n}\nfunction parse(res) {\n  const cand = res.candidates && res.candidates[0];\n  if (cand && cand.finishReason === 'MAX_TOKENS') throw new Error('ответ обрезан по длине (MAX_TOKENS)');\n  const t = (cand && cand.content && cand.content.parts || []).map(p => p.text || '').join('');\n  const raw = t.replace(/```json|```/g, '').trim();\n  const a = raw.indexOf('{');\n  if (a < 0) throw new Error('в ответе нет JSON');\n  const b = raw.lastIndexOf('}');\n  const bases = [];\n  if (b > a) bases.push(raw.slice(a, b + 1));\n  bases.push(raw.slice(a));\n  const clean = x => x.replace(/[\\u0000-\\u001f]+/g, ' ');\n  const noComma = x => x.replace(/,(\\s*[}\\]])/g, '$1');\n  let lastErr = null, lastStr = bases[0];\n  const attempt = (x, dropped) => {\n    try { const r = JSON.parse(x); if (dropped) r.engage_dropped = true; return r; }\n    catch (e) { lastErr = e; lastStr = x; return null; }\n  };\n  for (const base of bases) {\n    const c1 = noComma(clean(base));\n    const variants = [base, c1, balance(c1), balance(repairQuotes(c1))];\n    for (const v of variants) { const r = attempt(v, false); if (r) return r; }\n    for (const v of variants) {\n      const y = cutEngage(v); if (!y) continue;\n      for (const z of [y, balance(y), balance(repairQuotes(noComma(y)))]) { const r = attempt(z, true); if (r) return r; }\n    }\n  }\n  // последний шанс: всё после сцен (комментарии, хэштеги, подпись) необязательно. Обрезаем текст перед этими полями\n  // с конца к началу и достраиваем скобки, чтобы сохранить как можно больше\n  for (const base of bases) {\n    const cuts = [];\n    const re = /,\\s*\"(engage|hashtags|caption|recap|plan)\"\\s*:/g;\n    let mm;\n    while ((mm = re.exec(base))) cuts.push(mm.index);\n    for (const idx of cuts.reverse()) {\n      const head = noComma(clean(base.slice(0, idx)));\n      for (const z of [balance(head), balance(repairQuotes(head))]) {\n        const r = attempt(z, true);\n        if (r && Array.isArray(r.scenes) && r.scenes.length >= 3) return r;\n      }\n    }\n  }\n  const m = /(?:position|позиции)\\s+(\\d+)/.exec(String(lastErr && lastErr.message));\n  const pos = m ? +m[1] : lastStr.length;\n  throw new Error('bad json: …' + lastStr.slice(Math.max(0, pos - 50), pos + 30) + '…');\n}\nfunction why(res) {\n  try {\n    return (res.error && res.error.message) || (res.promptFeedback && res.promptFeedback.blockReason)\n      || (res.candidates && res.candidates[0] && res.candidates[0].finishReason) || 'пустой ответ';\n  } catch (e) { return 'неизвестно'; }\n}\n// Приводим сцены к нужному виду: лишнее убираем, пропущенное достраиваем, чтобы мелкая неточность Gemini не убивала запуск\nfunction normScenes(s) {\n  if (!Array.isArray(s)) return s;\n  const str = v => (typeof v === 'string' ? v.trim() : (v == null || typeof v === 'object' ? '' : String(v)));\n  // запрос с «залипшими» повторами символов (сбой Gemini) считаем мусором\n  const junk = v => /(.{1,3})\\1{4,}/.test(v) || /[^\\p{L}\\p{N}\\s.,'’:;()\\-]{3,}/u.test(v);\n  const q = v => { v = str(v); return v && !junk(v) ? v.slice(0, 120) : ''; };\n  let out = s.filter(x => x && typeof x === 'object' && str(x.text)).map(x => {\n    const alt = q(x.search_query_alt);\n    return Object.assign({}, x, { text: str(x.text), search_query: q(x.search_query) || alt || 'history', search_query_alt: alt, archive_query: q(x.archive_query), card_text: str(x.card_text) });\n  });\n  if (out.length > 12) out = out.slice(0, 11).concat(out.slice(-1)); // оставляем начало и финальный крючок\n  return out;\n}\nfunction unwrap(r) {\n  if (r && !Array.isArray(r.scenes)) {\n    for (const k of ['script', 'result', 'data', 'сценарий']) if (r[k] && Array.isArray(r[k].scenes)) return r[k];\n  }\n  return r;\n}\nfunction validScenes(s) {\n  return Array.isArray(s) && s.length >= 4 && s.length <= 12\n    && s.every(x => x && typeof x.text === 'string' && x.text.trim() && typeof x.search_query === 'string');\n}\nconst orig = $('Разбор сценария').first().json.script;\nlet qa;\nlet qaFailed = false;\ntry { qa = parse($input.first().json); } catch (e) { qaFailed = true; qa = { risk: 'low', reject: false, issues: ['QA вернул нечитаемый ответ (причина: ' + why($input.first().json) + ')'] }; }\nqa = unwrap(qa) || qa;\nif (qa && Array.isArray(qa.scenes)) qa.scenes = normScenes(qa.scenes);\nconst scenes0 = validScenes(qa.scenes) ? qa.scenes : orig.scenes;\n// QA мог потерять поля для картинок: возвращаем их из исходного сценария (если число сцен совпадает)\nconst sameLen = Array.isArray(orig.scenes) && orig.scenes.length === scenes0.length;\nconst scenes = scenes0.map((s, i) => {\n  const o = sameLen ? (orig.scenes[i] || {}) : {};\n  return { ...s, archive_query: s.archive_query !== undefined ? s.archive_query : (o.archive_query || ''), card_text: s.card_text || o.card_text || '' };\n});\n// «high» только если проверяющий прямо так сказал; мелкие правки (issues) — не повод отклонять тему\n// отклоняем тему, только если проверяющий прямо сказал reject: true (или, без этого поля, risk: high); исправленные сценарии публикуем\nconst rejected = typeof qa.reject === 'boolean' ? qa.reject : String(qa.risk || 'low').toLowerCase() === 'high';\n// технический сбой проверки (обрыв, пустой ответ): сценарий остаётся исходным, а решает человек в Telegram — но только если одобрение включено\nconst approvalOn = String($env.REQUIRE_APPROVAL || 'true').toLowerCase() !== 'false';\nconst risk = (qaFailed ? approvalOn : validScenes(qa.scenes)) && !rejected ? 'low' : 'high';\nconst topic = qa.topic || orig.topic;\nconst caption = qa.caption || orig.caption || '';\nconst tags = (qa.hashtags || orig.hashtags || []).join(' ');\nconst prep = $('Подготовка запроса').first().json;\nconst st = prep.state || {};\nlet series = st.series || null;\nlet cases = st.cases || [];\nlet head = '', extraTag = '';\nif (prep.mode === 'series') {\n  const caseTitle = prep.episode === 1 ? (orig.case_title || topic) : (series && series.case_title) || topic;\n  const plan = (prep.episode === 1 ? orig.plan : (series && series.plan)) || [];\n  series = { case_no: prep.case_no, case_title: caseTitle, plan, ep: prep.episode, total: prep.total, recap: orig.recap || '' };\n  if (prep.episode === 1) cases = [...cases, caseTitle].slice(-100);\n  head = '🔎 Дело №' + prep.case_no + ': ' + caseTitle + ' (серия ' + prep.episode + ' из ' + prep.total + ')\\n\\n';\n  extraTag = ' #Дело' + prep.case_no;\n}\nconst pad = n => String(n).padStart(2, '0');\nconst counters = { ...(st.counters || {}) };\nlet coverLabel;\nif (prep.mode === 'series') {\n  coverLabel = 'ДЕЛО №' + pad(prep.case_no) + ' · СЕРИЯ ' + prep.episode;\n} else {\n  const key = prep.label || 'ТАЙНА';\n  counters[key] = (counters[key] || 0) + 1;\n  coverLabel = key + ' №' + pad(counters[key]);\n}\nconst cover = {\n  label: coverLabel,\n  title: String(orig.cover_title || orig.case_title || topic || '').slice(0, 40),\n  sub: String(orig.cover_sub || '').slice(0, 70)\n};\nconst state_update = { used: [...(st.used || []), topic].slice(-100), series, cases, counters, last_date: $now.setZone('Europe/Moscow').toFormat('yyyy-MM-dd') };\nconst fullCaption = head + caption + '\\n\\n' + tags + extraTag + '\\n\\n🤖 Озвучка и монтаж созданы с помощью ИИ';\nconst eng = (orig && orig.engage) || {};\nconst pinned = String(eng.pinned || '').trim() || (prep.mode === 'series' ? 'Что, по-вашему, случилось на самом деле? Пишите версию — завтра сверим 👇' : 'А вы знали об этом? Напишите в комментариях 👇');\nconst replies = (Array.isArray(eng.replies) ? eng.replies : []).filter(r => r && r.q && r.a).slice(0, 5);\nlet engageText = '💬 Для комментариев к этому ролику\\n\\n📌 Закреплённый комментарий (вставьте сразу после публикации):\\n' + pinned;\nif (replies.length) engageText += '\\n\\n↩️ Готовые ответы:\\n' + replies.map((r, i) => (i + 1) + '. Если пишут: «' + String(r.q).trim() + '»\\n   Ответ: ' + String(r.a).trim()).join('\\n\\n');\nengageText = engageText.slice(0, 3900);\nconst subject = String(orig.subject_en || '').slice(0, 80);\nreturn [{ json: { topic, subject, scenes, caption, fullCaption, risk, state_update, cover, engageText, issues: (qa.issues || []).join('; ') } }];"
+      },
+      "id": "e8df8d68-b80a-44b2-8f97-40df2d7f3af4",
+      "name": "Итоговый сценарий",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "fba154a1-4c3b-4394-b76a-22bc061ffa19",
+              "leftValue": "={{ $json.risk }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "low"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4efaeeb1-f367-4027-a7bb-d52c34df645e",
+      "name": "Риск низкий?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id: $env.TELEGRAM_CHAT_ID, text: '⚠️ Тема «' + $json.topic + '» отклонена фактчекером: ' + $json.issues}) }}"
+      },
+      "id": "c32e4924-b00b-4610-ae08-8eb69160f823",
+      "name": "Telegram: QA отклонил",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        460
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://builder:8000/build",
+        "options": {
+          "timeout": 900000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({scenes: $json.scenes, subject: $json.subject, state_update: $json.state_update, cover: $json.cover}) }}"
+      },
+      "id": "e087f0cc-03ee-4590-9d3a-02c9d9df60f5",
+      "name": "Сборка видео",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "1afd7229-bb87-438e-a257-5ed9b9e785d9",
+              "leftValue": "={{ String($env.PUBLISH_TO_INSTAGRAM) }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              },
+              "rightValue": "false"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "afa57b72-dc95-44c3-a02c-009979a156ee",
+      "name": "Публиковать в Instagram?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendVideo",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id: $env.TELEGRAM_CHAT_ID, video: $json.video_url, supports_streaming: true, caption: ('Тема: ' + $('Итоговый сценарий').first().json.topic + '\\n\\n' + $('Итоговый сценарий').first().json.fullCaption).slice(0, 1000)}) }}"
+      },
+      "id": "58802a12-1388-49d5-877b-7db3b28fdb05",
+      "name": "Telegram: ролик без публикации",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        640
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://builder:8000/delete",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({name: $('Сборка видео').first().json.name}) }}"
+      },
+      "id": "a80830a3-aa8d-43d8-a05c-cabb92270531",
+      "name": "Очистка без публикации",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        640
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "0771649e-d338-4616-8af6-885531c28f2c",
+              "leftValue": "={{ String($env.REQUIRE_APPROVAL) }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              },
+              "rightValue": "false"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "43f98431-bb3b-47c5-b7fa-cf4e6fb0f252",
+      "name": "Нужно одобрение?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendVideo",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id: $env.TELEGRAM_CHAT_ID, video: $json.video_url, supports_streaming: true, caption: ('Тема: ' + $('Итоговый сценарий').first().json.topic + '\\n' + ($('Сборка видео').first().json.media_note || '') + '\\n\\n' + $('Итоговый сценарий').first().json.caption).slice(0, 1000), reply_markup: {inline_keyboard: [[{text: '✅ Опубликовать', callback_data: 'approve'}, {text: '❌ Отклонить', callback_data: 'reject'}]]} }) }}"
+      },
+      "id": "f6f78999-25f6-4374-a61c-0f5746a3dcb0",
+      "name": "Telegram: на одобрение",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 60,
+        "unit": "seconds"
+      },
+      "id": "7082a7b2-a4a0-4a36-9186-b8755314c25e",
+      "name": "Пауза 60 с (ответ)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        200
+      ],
+      "webhookId": "bfcd55fc-95f5-42a7-9062-a788c488a648"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/getUpdates",
+        "options": {},
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "offset",
+              "value": "-30"
+            },
+            {
+              "name": "limit",
+              "value": "30"
+            },
+            {
+              "name": "timeout",
+              "value": "0"
+            },
+            {
+              "name": "allowed_updates",
+              "value": "[\"message\",\"callback_query\"]"
+            }
+          ]
+        }
+      },
+      "id": "8ff9ad0d-f5ac-48a2-be42-47af8518b0f2",
+      "name": "Telegram: проверка ответа",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const upd = $input.first().json.result || [];\nconst mid = $('Telegram: на одобрение').first().json.result.message_id;\nconst chat = String($env.TELEGRAM_CHAT_ID);\nlet decision = '';\nfor (const u of upd) {\n  if (u.callback_query) {\n    const m = u.callback_query.message;\n    if (m && m.message_id === mid && String(m.chat.id) === chat) {\n      decision = u.callback_query.data === 'approve' ? 'approve' : 'reject';\n    }\n  } else if (u.message && u.message.text && String(u.message.chat.id) === chat && u.message.message_id > mid) {\n    const t = u.message.text.trim().toLowerCase();\n    if (['да', 'ок', 'ok', 'yes', '+'].includes(t)) decision = 'approve';\n    else if (['нет', 'no', '-'].includes(t)) decision = 'reject';\n  }\n}\nconst limit = Number($env.APPROVAL_TIMEOUT_MIN) || 360;\nif (!decision && $runIndex >= limit) decision = 'timeout';\nreturn [{ json: { decision } }];"
+      },
+      "id": "0bc5cb97-b52c-4692-82c9-5e2599937e4f",
+      "name": "Разбор ответа",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "ab575c81-34da-4b23-9338-54d834b637ec",
+              "leftValue": "={{ $json.decision || '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a198c9d3-6b95-437f-b80b-5ce45ed668f6",
+      "name": "Есть решение?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3080,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "9fb084c9-7d4f-4f32-aa24-5d1c89ea09fe",
+              "leftValue": "={{ $json.decision }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "approve"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "97543bdd-e43a-4c51-9c96-ea3d6c0a9e35",
+      "name": "Одобрено?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3300,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://builder:8000/delete",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({name: $('Сборка видео').first().json.name}) }}"
+      },
+      "id": "56f2fcad-377f-46d9-acf8-18325edd3b1f",
+      "name": "Очистка после отклонения",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3520,
+        400
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id: $env.TELEGRAM_CHAT_ID, text: 'Ролик не опубликован (отклонён или не было ответа вовремя).'}) }}"
+      },
+      "id": "ab8d032b-3aa4-404b-8cbe-20cb06f50fa3",
+      "name": "Telegram: не опубликовано",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3740,
+        400
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nreturn [{ json: { token: sd.ig_token || $env.IG_ACCESS_TOKEN } }];"
+      },
+      "id": "a1093017-5c17-4ad3-a996-ff904057f5fd",
+      "name": "Токен Instagram",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3860,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.instagram.com/{{ $env.IG_API_VERSION || 'v26.0' }}/{{ $env.IG_USER_ID }}/media",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({media_type: 'REELS', video_url: $('Сборка видео').first().json.video_url, ...($('Сборка видео').first().json.cover_url ? {cover_url: $('Сборка видео').first().json.cover_url} : {}), caption: $('Итоговый сценарий').first().json.fullCaption + ($('Сборка видео').first().json.credits_text ? '\\n\\n' + $('Сборка видео').first().json.credits_text : ''), share_to_feed: true, access_token: $json.token}) }}"
+      },
+      "id": "239c95f5-9d6d-4307-ad2b-d05390c950c7",
+      "name": "IG: создать контейнер",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4080,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "ea51e502-ef2f-486a-9467-62043d738182",
+      "name": "Пауза 30 с",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4300,
+        300
+      ],
+      "webhookId": "8fab2028-0730-4462-aa32-e877c1a9bbc6"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://graph.instagram.com/{{ $env.IG_API_VERSION || 'v26.0' }}/{{ $('IG: создать контейнер').first().json.id }}",
+        "options": {},
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "status_code"
+            },
+            {
+              "name": "access_token",
+              "value": "={{ $('Токен Instagram').first().json.token }}"
+            }
+          ]
+        }
+      },
+      "id": "8ee7274d-3192-42cf-9826-f46d86da5454",
+      "name": "IG: статус",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4520,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const j = $input.first().json;\nconst s = j.status_code;\nif (s === 'ERROR' || s === 'EXPIRED') throw new Error('Instagram: обработка видео не удалась: ' + JSON.stringify(j));\nif ($runIndex > 25) throw new Error('Instagram: слишком долгая обработка видео');\nreturn [{ json: { ready: s === 'FINISHED', status: s } }];"
+      },
+      "id": "1c5fffda-7d38-4a20-bb47-aac616f0b4ff",
+      "name": "Проверка статуса",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4740,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "6ba44f94-d4da-4a1f-9413-cdc0388fde06",
+              "leftValue": "={{ $json.ready }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "02a8216d-c98d-4876-916a-8d2f1aca5ed3",
+      "name": "Готово?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.instagram.com/{{ $env.IG_API_VERSION || 'v26.0' }}/{{ $env.IG_USER_ID }}/media_publish",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({creation_id: $('IG: создать контейнер').first().json.id, access_token: $('Токен Instagram').first().json.token}) }}"
+      },
+      "id": "7335dcbc-9fe7-416b-8176-45773fe8a3c0",
+      "name": "IG: опубликовать",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5180,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://builder:8000/delete",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({name: $('Сборка видео').first().json.name}) }}"
+      },
+      "id": "278c91f1-2afb-4d18-8b4f-b83b6e4425ba",
+      "name": "Очистка после публикации",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5400,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id: $env.TELEGRAM_CHAT_ID, text: '✅ Опубликовано в Instagram: ' + $('Итоговый сценарий').first().json.topic}) }}"
+      },
+      "id": "f8244fed-81d5-4630-afa4-369cde3f6b0d",
+      "name": "Telegram: опубликовано",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5620,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 1,15 * *"
+            }
+          ]
+        }
+      },
+      "id": "ea169fce-28d1-4719-82a8-3a5d8fedd430",
+      "name": "Обновление токена: расписание",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nreturn [{ json: { token: sd.ig_token || $env.IG_ACCESS_TOKEN } }];"
+      },
+      "id": "4574a38b-4aca-4aee-8000-1badf7480861",
+      "name": "Токен для обновления",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://graph.instagram.com/refresh_access_token",
+        "options": {},
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "grant_type",
+              "value": "ig_refresh_token"
+            },
+            {
+              "name": "access_token",
+              "value": "={{ $json.token }}"
+            }
+          ]
+        }
+      },
+      "id": "8f802219-8cb6-4b8c-9507-501f51eb8808",
+      "name": "Обновить токен",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        700
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nconst t = $input.first().json.access_token;\nif (!t) throw new Error('Instagram не вернул обновлённый токен');\nsd.ig_token = t;\nreturn [{ json: { refreshed: true } }];"
+      },
+      "id": "c5518e24-d481-4cdc-bf09-9fd65e16ba28",
+      "name": "Сохранить токен",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://lenta.ru/rss/news",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (compatible; ReelsBot/1.0)"
+            }
+          ]
+        }
+      },
+      "id": "b1936f8f-94e3-4350-8b4c-c4076c040d09",
+      "name": "Свежие заголовки (RSS)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        330,
+        460
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://builder:8000/state",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "c825602a-18fa-43ee-8261-9158c1d56208",
+      "name": "Состояние (память бота)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        460
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite' }}:generateContent",
+        "options": {
+          "timeout": 120000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.bodyPlain || $('Подготовка запроса').first().json.bodyPlain) }}"
+      },
+      "id": "e173c058-1be8-442e-af83-b9d0b440c916",
+      "name": "Gemini: сценарий (запасная модель)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        430
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite' }}:generateContent",
+        "options": {
+          "timeout": 120000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.bodyPlain || $('Разбор сценария').first().json.bodyPlain) }}"
+      },
+      "id": "26ca3bca-49a1-40fe-98a4-d1ffcf5e7a23",
+      "name": "Gemini: проверка (запасная модель)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        430
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id: $env.TELEGRAM_CHAT_ID, text: ('⚠️ Ролик не создан: Gemini не ответил (основная и запасная модели). ' + (($json.error && $json.error.message) || $json.message || '') + '\\n\\nЕсли в тексте есть «quota» или «слишком много запросов», дневной лимит модели исчерпан: он сбрасывается около 11:00 по Москве. Если «high demand», запустите workflow позже.').slice(0, 900)}) }}"
+      },
+      "id": "d8414809-a551-422d-8e95-f01eea4276bb",
+      "name": "Telegram: Gemini недоступен",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        550
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "e372c84f-a66d-4c54-a641-2a471e6f277a",
+              "leftValue": "={{ String($env.PUBLISH_PROVIDER).toLowerCase() }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "postzen"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1115843e-44c1-454b-bb13-4e34834772a0",
+      "name": "Способ публикации: PostZen?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3640,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.postzen.dev/v1/accounts",
+        "options": {
+          "timeout": 60000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.POSTZEN_API_KEY }}"
+            }
+          ]
+        }
+      },
+      "id": "2a478274-a063-40cf-ad39-1780ab978b56",
+      "name": "PostZen: аккаунты",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3860,
+        900
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// PostZen: собираем запрос на публикацию (Instagram Reels + по желанию TikTok и YouTube Shorts)\nif (!$env.POSTZEN_API_KEY) throw new Error('POSTZEN_API_KEY не задан в .env');\nconst r = $input.first().json || {};\nconst list = Array.isArray(r) ? r : (r.accounts || r.data || []);\nconst idOf = a => String(a._id || a.id);\nconst find = (name, forced) => {\n  const f = String(forced || '').trim();\n  if (f) return f;\n  const hit = list.filter(a => String(a.platform || '').toLowerCase().includes(name));\n  return hit.length ? idOf(hit[0]) : '';\n};\nconst on = x => String(x || '').toLowerCase() === 'true';\nconst platforms = [];\nconst igId = find('instagram', $env.POSTZEN_ACCOUNT_ID);\nif (!igId) throw new Error('В PostZen не найден подключённый Instagram-аккаунт. Ответ PostZen: ' + JSON.stringify(r).slice(0, 300));\nplatforms.push({ platform: 'instagram', accountId: igId, settings: { postType: 'reel' } });\nconst skipped = [];\nif (on($env.PUBLISH_TIKTOK)) {\n  const id = find('tiktok', $env.POSTZEN_TIKTOK_ACCOUNT_ID);\n  if (id) platforms.push({ platform: 'tiktok', accountId: id, settings: { privacyLevel: String($env.TIKTOK_PRIVACY || 'publicToEveryone'), allowComments: true } }); else skipped.push('TikTok не подключён в PostZen');\n}\nif (on($env.PUBLISH_YOUTUBE)) {\n  const id = find('youtube', $env.POSTZEN_YOUTUBE_ACCOUNT_ID);\n  if (id) platforms.push({ platform: 'youtube', accountId: id }); else skipped.push('YouTube не подключён в PostZen');\n}\nconst v = $('Сборка видео').first().json;\nconst s = $('Итоговый сценарий').first().json;\nconst caption = ((s.fullCaption || s.caption || '') + (v.credits_text ? '\\n\\n' + v.credits_text : '')).slice(0, 2000);\nconst base = {\n  title: String(s.topic || 'Reels').slice(0, 100),\n  content: caption,\n  publishNow: true,\n  mediaItems: [{ url: v.video_url }],\n};\n// отдельный запрос на каждую площадку: отказ одной (например, TikTok) не мешает остальным\nreturn platforms.map(p => ({ json: {\n  body: { ...base, platforms: [p] },\n  platform: p.platform,\n  skipped,\n  requestId: 'reels-' + String(v.name || Date.now()) + '-' + p.platform,\n} }));"
+      },
+      "id": "b3b1c2f0-9318-4af0-b8be-d10e8ce48c57",
+      "name": "PostZen: запрос",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4080,
+        900
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.postzen.dev/v1/posts",
+        "options": {
+          "timeout": 60000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.POSTZEN_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-request-id",
+              "value": "={{ $json.requestId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "75cfeba4-2df9-4278-a5cc-e023855f9b7d",
+      "name": "PostZen: опубликовать",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4300,
+        900
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// PostZen: сводка по всем площадкам (узел получает по одному ответу на каждую успешно принятую площадку)\nconst rows = $input.all().map(i => i.json || {});\nconst bad = (x) => ['failed', 'error', 'rejected'].includes(String(x || '').toLowerCase());\nconst errText = (p) => { const e = p.error || p.errorMessage || p.message || ''; return (typeof e === 'string' ? e : JSON.stringify(e)).slice(0, 300); };\nconst names = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' };\nconst label = (p) => names[String(p.platform || '').toLowerCase()] || String(p.platform || 'площадка');\nconst ok = [], failed = [];\nlet status = '', usage = '';\nfor (const r of rows) {\n  const post = r.post || r.existingPost || {};\n  if (!post._id && !post.id && !r.existingPost) throw new Error('PostZen вернул неожиданный ответ: ' + JSON.stringify(r).slice(0, 400));\n  status = String(post.status || status || '').toLowerCase();\n  const targets = Array.isArray(post.platforms) ? post.platforms : [];\n  if (!targets.length) { (bad(post.status) ? failed : ok).push({ platform: '', error: post.error }); }\n  for (const p of targets) (bad(p.status) ? failed : ok).push(p);\n  const u = r.usage || {};\n  if (u.postsUsed !== undefined && u.postLimit !== undefined) usage = '\\nИспользовано публикаций: ' + u.postsUsed + ' из ' + u.postLimit;\n}\nif (!ok.length) throw new Error('статус «' + (failed[0] ? 'failed' : status) + '». ' + failed.map(p => label(p) + ': ' + errText(p)).join('; '));\nconst okNames = ok.map(label).filter(Boolean);\nlet summary = okNames.length ? ('Отправлено: ' + okNames.join(', ')) : 'Отправлено в PostZen';\nif (failed.length) summary += '\\n⚠️ Не вышло: ' + failed.map(p => label(p) + ' — ' + errText(p)).join('; ');\nlet skipped = [];\ntry { skipped = $('PostZen: запрос').first().json.skipped || []; } catch (e) {}\nif (skipped.length) summary += '\\nℹ️ Пропущено: ' + skipped.join('; ');\nreturn [{ json: { status: status || 'принято', summary, usage } }];"
+      },
+      "id": "4b3d32ab-f4e1-48e3-9747-e429d3251085",
+      "name": "PostZen: итог",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4520,
+        900
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id: $env.TELEGRAM_CHAT_ID, text: '✅ ' + $json.summary + ' через PostZen: ' + $('Итоговый сценарий').first().json.topic + '\\nСтатус: ' + $json.status + $json.usage}) }}"
+      },
+      "id": "febced4d-f263-4318-8f71-3c43f955a6ad",
+      "name": "Telegram: PostZen принял",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4740,
+        900
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 15,
+        "unit": "minutes"
+      },
+      "id": "556bc3c3-896b-4b0d-840a-d8eaa58fe9b0",
+      "name": "Пауза 15 мин (PostZen забирает видео)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4960,
+        900
+      ],
+      "webhookId": "838c8a0a-5d1b-4150-bea0-0bb8f13df567"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://builder:8000/delete",
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({name: $('Сборка видео').first().json.name}) }}"
+      },
+      "id": "2eed4a4f-c7ff-4eb1-83ea-99b5769b2e2f",
+      "name": "Очистка после PostZen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5180,
+        900
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id: $env.TELEGRAM_CHAT_ID, text: ('⚠️ PostZen не опубликовал ролик: ' + String(($json.error && ($json.error.message || $json.error.description)) || $json.message || $json.error || JSON.stringify($json)).slice(0, 700) + '\\n\\nВидео осталось в Telegram выше: его можно выложить вручную.')}) }}"
+      },
+      "id": "2847516f-01b1-4345-83f7-c1d87eb16dbd",
+      "name": "Telegram: PostZen ошибка",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4300,
+        1100
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id: $env.TELEGRAM_CHAT_ID, text: $('Итоговый сценарий').first().json.engageText}) }}"
+      },
+      "id": "0d2a1d80-1418-4579-9e03-1efdcc0e67d4",
+      "name": "Telegram: комментарии к серии",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2500,
+        420
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendVideo",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id: $env.TELEGRAM_CHANNEL_ID, video: $('Сборка видео').first().json.video_url, supports_streaming: true, caption: ($('Итоговый сценарий').first().json.fullCaption + ($('Сборка видео').first().json.credits_text ? '\\n\\n' + $('Сборка видео').first().json.credits_text : '')).slice(0, 1020)}) }}"
+      },
+      "id": "0beb042e-6531-44cb-9771-df7a3766d66b",
+      "name": "Telegram-канал: дублировать ролик",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3640,
+        60
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Gemini заблокировал ответ (RECITATION: «похоже на чужой текст») или вернул нечитаемое. Просим написать заново своими словами\nconst n = $runIndex; // 0 — первый повтор, 1 — второй\nconst err = $input.first().json;\nif (n >= 2) throw new Error('Gemini три раза подряд не дал читаемый сценарий: ' + String((typeof err.error === 'string' ? err.error : err.error && (err.error.message || err.error.description)) || err.message || JSON.stringify(err.error || '').slice(0, 200) || 'неизвестно').slice(0, 250));\nconst prep = $('Подготовка запроса').first().json;\nconst body = JSON.parse(JSON.stringify(n === 0 ? prep.body : prep.bodyPlain));\nconst t = body.contents[0].parts[0];\nt.text += '\\n\\nВАЖНО: прошлая попытка была заблокирована как копия чужого текста или оказалась нечитаемой. Напиши заново: всё своими словами, без цитат, стихов и дословных кусков из книг, статей и Википедии. Ответ — только JSON.';\nbody.generationConfig.temperature = 1.0 + 0.1 * n;\nreturn [{ json: { body, attempt: n + 1 } }];"
+      },
+      "id": "28ca8225-d1dd-4c4c-8103-0cc62c0b82ad",
+      "name": "Повтор сценария",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite' }}:generateContent",
+        "options": {
+          "timeout": 120000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "2fcfb5b3-3b05-47b6-9942-33873eeb5f3b",
+      "name": "Gemini: сценарий (повтор)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        780
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    }
+  ],
+  "connections": {
+    "Расписание": {
+      "main": [
+        [
+          {
+            "node": "Тренды Wikipedia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Тренды Wikipedia": {
+      "main": [
+        [
+          {
+            "node": "Свежие заголовки (RSS)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Подготовка запроса": {
+      "main": [
+        [
+          {
+            "node": "Gemini: сценарий",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: сценарий": {
+      "main": [
+        [
+          {
+            "node": "Разбор сценария",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini: сценарий (запасная модель)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разбор сценария": {
+      "main": [
+        [
+          {
+            "node": "Gemini: проверка фактов",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Повтор сценария",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: проверка фактов": {
+      "main": [
+        [
+          {
+            "node": "Итоговый сценарий",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini: проверка (запасная модель)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Итоговый сценарий": {
+      "main": [
+        [
+          {
+            "node": "Риск низкий?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Риск низкий?": {
+      "main": [
+        [
+          {
+            "node": "Сборка видео",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: QA отклонил",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сборка видео": {
+      "main": [
+        [
+          {
+            "node": "Публиковать в Instagram?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Публиковать в Instagram?": {
+      "main": [
+        [
+          {
+            "node": "Нужно одобрение?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: ролик без публикации",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: ролик без публикации": {
+      "main": [
+        [
+          {
+            "node": "Очистка без публикации",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Telegram: комментарии к серии",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Нужно одобрение?": {
+      "main": [
+        [
+          {
+            "node": "Telegram: на одобрение",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Способ публикации: PostZen?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Telegram-канал: дублировать ролик",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: на одобрение": {
+      "main": [
+        [
+          {
+            "node": "Пауза 60 с (ответ)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Telegram: комментарии к серии",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Пауза 60 с (ответ)": {
+      "main": [
+        [
+          {
+            "node": "Telegram: проверка ответа",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: проверка ответа": {
+      "main": [
+        [
+          {
+            "node": "Разбор ответа",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разбор ответа": {
+      "main": [
+        [
+          {
+            "node": "Есть решение?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Есть решение?": {
+      "main": [
+        [
+          {
+            "node": "Одобрено?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Пауза 60 с (ответ)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Одобрено?": {
+      "main": [
+        [
+          {
+            "node": "Способ публикации: PostZen?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Telegram-канал: дублировать ролик",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Очистка после отклонения",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Очистка после отклонения": {
+      "main": [
+        [
+          {
+            "node": "Telegram: не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Токен Instagram": {
+      "main": [
+        [
+          {
+            "node": "IG: создать контейнер",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: создать контейнер": {
+      "main": [
+        [
+          {
+            "node": "Пауза 30 с",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Пауза 30 с": {
+      "main": [
+        [
+          {
+            "node": "IG: статус",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: статус": {
+      "main": [
+        [
+          {
+            "node": "Проверка статуса",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Проверка статуса": {
+      "main": [
+        [
+          {
+            "node": "Готово?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Готово?": {
+      "main": [
+        [
+          {
+            "node": "IG: опубликовать",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Пауза 30 с",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: опубликовать": {
+      "main": [
+        [
+          {
+            "node": "Очистка после публикации",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Очистка после публикации": {
+      "main": [
+        [
+          {
+            "node": "Telegram: опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Обновление токена: расписание": {
+      "main": [
+        [
+          {
+            "node": "Токен для обновления",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Токен для обновления": {
+      "main": [
+        [
+          {
+            "node": "Обновить токен",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Обновить токен": {
+      "main": [
+        [
+          {
+            "node": "Сохранить токен",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Свежие заголовки (RSS)": {
+      "main": [
+        [
+          {
+            "node": "Состояние (память бота)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Состояние (память бота)": {
+      "main": [
+        [
+          {
+            "node": "Подготовка запроса",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: сценарий (запасная модель)": {
+      "main": [
+        [
+          {
+            "node": "Разбор сценария",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: Gemini недоступен",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: проверка (запасная модель)": {
+      "main": [
+        [
+          {
+            "node": "Итоговый сценарий",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: Gemini недоступен",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Способ публикации: PostZen?": {
+      "main": [
+        [
+          {
+            "node": "PostZen: аккаунты",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Токен Instagram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PostZen: аккаунты": {
+      "main": [
+        [
+          {
+            "node": "PostZen: запрос",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: PostZen ошибка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PostZen: запрос": {
+      "main": [
+        [
+          {
+            "node": "PostZen: опубликовать",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: PostZen ошибка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PostZen: опубликовать": {
+      "main": [
+        [
+          {
+            "node": "PostZen: итог",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: PostZen ошибка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PostZen: итог": {
+      "main": [
+        [
+          {
+            "node": "Telegram: PostZen принял",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: PostZen ошибка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: PostZen принял": {
+      "main": [
+        [
+          {
+            "node": "Пауза 15 мин (PostZen забирает видео)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Пауза 15 мин (PostZen забирает видео)": {
+      "main": [
+        [
+          {
+            "node": "Очистка после PostZen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Повтор сценария": {
+      "main": [
+        [
+          {
+            "node": "Gemini: сценарий (повтор)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: сценарий (повтор)": {
+      "main": [
+        [
+          {
+            "node": "Разбор сценария",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: Gemini недоступен",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

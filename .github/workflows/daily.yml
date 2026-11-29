@@ -48,6 +48,8 @@ jobs:
         run: node bot/runner.js generate
         env:
           ENV_FILE: ${{ secrets.ENV_FILE }}
+          TTS_ENGINE: edge,gemini,piper
+          TTS_FALLBACK: 'true'
       - name: Сохранить память бота
         if: always()
         run: |

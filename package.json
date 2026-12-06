@@ -1,0 +1,13 @@
+{
+  "name": "reels-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Автоматическая сборка и публикация коротких видео через GitHub Actions",
+  "scripts": {
+    "check": "node --check bot/runner.js && node --check bot/publication-state.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

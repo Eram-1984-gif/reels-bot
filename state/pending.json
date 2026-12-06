@@ -1,9 +1,9 @@
 {
  "message_id": 136,
  "created": 1796562541992,
- "status": "awaiting_approval",
- "attempts": 0,
- "last_update_id": 0,
+ "status": "publication_failed",
+ "attempts": 1,
+ "last_update_id": 252399073,
  "s": {
   "topic": "Саров и секретные советские карты",
   "caption": "Как советские картографы прятали целый город ядерщиков на секретных картах? Узнайте удивительную историю закрытого Сарова!",
@@ -15,5 +15,7 @@
   "video_url": "https://kuetoehfagbhhgaevxun.supabase.co/storage/v1/object/public/reels/reel_20261206_160845_f491aba5.mp4",
   "credits_text": "",
   "media_note": "Картинки по теме: 3 из 6, повтор кадра другой съёмкой: 3"
- }
+ },
+ "last_attempt": 1796562701700,
+ "last_error": "instagram: 400 - {\"error\":\"Evgeniy needs to be reconnected before publishing\"}"
 }

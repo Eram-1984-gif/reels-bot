@@ -4,6 +4,8 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const nodeHttp = require('node:http');
+const nodeHttps = require('node:https');
 
 const ROOT = path.resolve(__dirname, '..');
 const STATE_DIR = process.env.STATE_DIR || path.join(ROOT, 'state');
@@ -43,6 +45,40 @@ const API = {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = (...a) => console.log(...a);
 
+// fetch в Node скрывает исходную ошибку в cause и имеет собственные лимиты Undici.
+function errorDetails(error) {
+  const messages = [];
+  const seen = new Set();
+  let current = error;
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    const message = String(current.message || current);
+    const code = current.code ? ` [${current.code}]` : '';
+    const line = message + code;
+    if (!messages.includes(line)) messages.push(line);
+    current = current.cause;
+  }
+  return messages.join(' ← ') || 'Неизвестная сетевая ошибка';
+}
+
+// Для Gemini 3 reasoning расходует тот же maxOutputTokens, что и видимый JSON.
+// Невысокий уровень оставляет место для сценария и уменьшает число MAX_TOKENS.
+function configureScriptBody(body, model, afterMaxTokens = false) {
+  const next = JSON.parse(JSON.stringify(body));
+  const generation = next.generationConfig || (next.generationConfig = {});
+  if (/^gemini-3[.-]/i.test(model)) {
+    generation.thinkingConfig = { ...(generation.thinkingConfig || {}), thinkingLevel: 'LOW' };
+  } else if (/^gemini-2[.-]5/i.test(model)) {
+    generation.thinkingConfig = { ...(generation.thinkingConfig || {}), thinkingBudget: 1024 };
+  }
+  if (afterMaxTokens) {
+    generation.temperature = Math.min(Number(generation.temperature) || 0.9, 0.5);
+    const part = next.contents && next.contents[0] && next.contents[0].parts && next.contents[0].parts[0];
+    if (part) part.text += '\n\nПрошлый ответ обрезался по лимиту токенов. Не выводи рассуждения: сразу верни компактный JSON со сценами и короткими комментариями.';
+  }
+  return next;
+}
+
 // ---------- время по Москве ----------
 function mkNow(ms = Date.now()) {
   const t = new Date(ms + 3 * 3600e3);
@@ -81,9 +117,58 @@ async function http(url, { method = 'GET', headers = {}, body, timeout = 60000, 
       if (!res.ok) throw new Error(res.status + ' - ' + text.slice(0, 500));
       if (as === 'text') return text;
       try { return JSON.parse(text); } catch (e) { return text ? { data: text } : {}; }
-    } catch (e) { last = e; if (i < tries) await sleep(wait); }
+    } catch (e) {
+      last = new Error(errorDetails(e), { cause: e });
+      if (i < tries) await sleep(wait);
+    }
   }
   throw last;
+}
+
+// Долгий локальный /build нельзя отправлять через встроенный fetch: Undici по умолчанию
+// обрывает ожидание заголовков через 5 минут, хотя AbortSignal задан на 15 минут.
+// node:http не имеет этого скрытого лимита. POST не повторяем: исход сборки после обрыва неизвестен.
+async function httpLong(url, { method = 'POST', headers = {}, body, timeout = 900000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const payload = body === undefined ? null : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+    const requestHeaders = { ...headers };
+    if (payload) {
+      requestHeaders['Content-Type'] = requestHeaders['Content-Type'] || 'application/json';
+      requestHeaders['Content-Length'] = payload.length;
+    }
+    const transport = target.protocol === 'https:' ? nodeHttps : nodeHttp;
+    const req = transport.request(target, { method, headers: requestHeaders });
+    const timer = setTimeout(() => {
+      const error = new Error(`Запрос не завершился за ${timeout} мс`);
+      error.code = 'HTTP_TOTAL_TIMEOUT';
+      req.destroy(error);
+    }, timeout);
+
+    req.on('response', res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('error', error => {
+        clearTimeout(timer);
+        reject(new Error(errorDetails(error), { cause: error }));
+      });
+      res.on('end', () => {
+        clearTimeout(timer);
+        const text = Buffer.concat(chunks).toString('utf8');
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          reject(new Error(`${res.statusCode} - ${text.slice(0, 500)}`));
+          return;
+        }
+        try { resolve(JSON.parse(text)); } catch (e) { resolve(text ? { data: text } : {}); }
+      });
+    });
+    req.on('error', error => {
+      clearTimeout(timer);
+      reject(new Error(errorDetails(error), { cause: error }));
+    });
+    if (payload) req.write(payload);
+    req.end();
+  });
 }
 const tg = (method, payload, opts = {}) => http(`${API.telegram}/bot${E('TELEGRAM_BOT_TOKEN')}/${method}`, { method: 'POST', body: payload, timeout: 60000, ...opts });
 const notify = async (text) => { try { await tg('sendMessage', { chat_id: E('TELEGRAM_CHAT_ID'), text: String(text).slice(0, 3900) }); } catch (e) { log('Telegram: не удалось отправить сообщение: ' + e.message); } };
@@ -177,7 +262,7 @@ async function generate() {
 
   // 1) сценарий (основная модель, затем запасная без схемы)
   let resp;
-  try { resp = await gemini(M1, prep.body); } catch (e1) { log('Gemini (основная): ' + e1.message.slice(0, 200)); try { resp = await gemini(MF, prep.bodyPlain); } catch (e2) { await geminiDown(e2); } }
+  try { resp = await gemini(M1, configureScriptBody(prep.body, M1)); } catch (e1) { log('Gemini (основная): ' + e1.message.slice(0, 200)); try { resp = await gemini(MF, configureScriptBody(prep.bodyPlain, MF)); } catch (e2) { await geminiDown(e2); } }
   // 2) разбор; если ответ заблокирован или нечитаем, просим переписать (до двух повторов)
   let parsed = null;
   for (let n = 0; n <= 2 && !parsed; n++) {
@@ -185,7 +270,8 @@ async function generate() {
     catch (e) {
       log('Разбор сценария: ' + e.message.slice(0, 300));
       const retry = runCode('Повтор сценария', { input: { error: e.message }, outputs, runIndex: n }); // после двух неудач бросает понятную ошибку
-      try { resp = await gemini(MF, retry[0].body); } catch (e3) { await geminiDown(e3); }
+      const retryBody = configureScriptBody(retry[0].body, MF, /MAX_TOKENS/.test(e.message));
+      try { resp = await gemini(MF, retryBody); } catch (e3) { await geminiDown(e3); }
     }
   }
   outputs['Разбор сценария'] = parsed;
@@ -199,7 +285,7 @@ async function generate() {
   // 4) сборка видео
   const builder = await startBuilder();
   let v;
-  try { v = await http(builder + '/build', { method: 'POST', body: { scenes: fin.scenes, subject: fin.subject, state_update: fin.state_update, cover: fin.cover }, timeout: 900000 }); }
+  try { v = await httpLong(builder + '/build', { method: 'POST', body: { scenes: fin.scenes, subject: fin.subject, state_update: fin.state_update, cover: fin.cover }, timeout: 900000 }); }
   catch (e) { await notify('⚠️ Не удалось собрать видео: ' + e.message.slice(0, 600)); throw e; } finally { stopBuilder(); }
   outputs['Сборка видео'] = v;
   log('Видео готово: ' + v.video_url + ' | ' + (v.media_note || ''));
@@ -303,4 +389,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { publish };
+module.exports = { publish, httpLong, errorDetails, configureScriptBody };

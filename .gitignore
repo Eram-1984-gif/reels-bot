@@ -1,0 +1,17 @@
+# Локальные секреты
+.env
+.env.*
+!.env.example
+
+# Кэши и временные файлы
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.voices/
+*.tmp
+.DS_Store
+
+# Локальные зависимости и отчёты
+node_modules/
+coverage/

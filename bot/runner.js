@@ -6,7 +6,8 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
-const STATE_DIR = path.join(ROOT, 'state');
+const STATE_DIR = process.env.STATE_DIR || path.join(ROOT, 'state');
+const { createStateStore, attemptPublication, errorText } = require('./publication-state');
 const WF = JSON.parse(fs.readFileSync(path.join(__dirname, 'workflow.json'), 'utf8'));
 const CODE = Object.fromEntries(WF.nodes.filter(n => n.parameters && n.parameters.jsCode).map(n => [n.name, n.parameters.jsCode]));
 
@@ -88,8 +89,8 @@ const tg = (method, payload, opts = {}) => http(`${API.telegram}/bot${E('TELEGRA
 const notify = async (text) => { try { await tg('sendMessage', { chat_id: E('TELEGRAM_CHAT_ID'), text: String(text).slice(0, 3900) }); } catch (e) { log('Telegram: не удалось отправить сообщение: ' + e.message); } };
 const gemini = (model, body) => http(`${API.gemini}/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': E('GEMINI_API_KEY') }, body, timeout: 120000, tries: 3, wait: 5000 });
 
-const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(path.join(STATE_DIR, f), 'utf8')); } catch (e) { return d; } };
-const writeJson = (f, v) => { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(path.join(STATE_DIR, f), JSON.stringify(v, null, 1)); };
+const store = createStateStore(STATE_DIR);
+const { readJson, writeJson } = store;
 
 // ---------- builder (Python) ----------
 let builderProc = null;
@@ -122,33 +123,38 @@ async function deleteVideo(name) {
 
 // ---------- публикация (PostZen + канал Telegram) ----------
 async function publish(s, v) {
-  if (E('TELEGRAM_CHANNEL_ID')) {
-    try {
-      await tg('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: v.video_url, supports_streaming: true, caption: ((s.fullCaption || '') + (v.credits_text ? '\n\n' + v.credits_text : '')).slice(0, 1020) });
-    } catch (e) { await notify('⚠️ Не удалось продублировать ролик в Telegram-канал: ' + e.message.slice(0, 300)); }
-  }
   if (E('PUBLISH_PROVIDER').toLowerCase() !== 'postzen') {
-    await notify('⚠️ В версии для GitHub публикация работает только через PostZen. Поставьте PUBLISH_PROVIDER=postzen. Видео осталось в Telegram выше: его можно выложить вручную.');
-    return false;
+    await notify('⚠️ В версии для GitHub публикация работает только через PostZen. Поставьте PUBLISH_PROVIDER=postzen.');
+    return { ok: false, error: 'PUBLISH_PROVIDER должен быть postzen' };
   }
   const auth = { Authorization: 'Bearer ' + E('POSTZEN_API_KEY') };
-  const errMsg = e => '⚠️ PostZen не опубликовал ролик: ' + String(e.message || e).slice(0, 700) + '\n\nВидео осталось в Telegram выше: его можно выложить вручную.';
+  const errMsg = e => '⚠️ PostZen не опубликовал ролик: ' + String(e.message || e).slice(0, 700);
   let reqs;
   try {
     const acc = await http(`${API.postzen}/v1/accounts`, { headers: auth, timeout: 60000 });
     reqs = runCode('PostZen: запрос', { input: acc, outputs: { 'Итоговый сценарий': s, 'Сборка видео': v } });
-  } catch (e) { await notify(errMsg(e)); return false; }
-  const rows = [];
+  } catch (e) { await notify(errMsg(e)); return { ok: false, error: errorText(e) }; }
+  const rows = [], failed = [];
   for (const r of reqs) {
     try { rows.push(await http(`${API.postzen}/v1/posts`, { method: 'POST', headers: { ...auth, 'x-request-id': r.requestId }, body: r.body, timeout: 60000 })); }
-    catch (e) { await notify(errMsg(new Error(r.platform + ': ' + e.message))); }
+    catch (e) { failed.push(r.platform + ': ' + e.message); await notify(errMsg(new Error(r.platform + ': ' + e.message))); }
   }
-  if (!rows.length) return false;
+  if (!rows.length) return { ok: false, error: failed.join('; ') || 'PostZen не принял ни одного запроса' };
   try {
     const sum = runCode('PostZen: итог', { inputs: rows, outputs: { 'PostZen: запрос': reqs[0] } })[0];
-    await notify('✅ ' + sum.summary + ' через PostZen: ' + s.topic + '\nСтатус: ' + sum.status + sum.usage);
+    const responseFailed = /⚠️ Не вышло:/.test(sum.summary);
+    const hasFailures = failed.length > 0 || responseFailed;
+    const failures = failed.length ? '\n⚠️ Требуют повтора: ' + failed.join('; ') : '';
+    await notify((hasFailures ? '⚠️ ' : '✅ ') + sum.summary + ' через PostZen: ' + s.topic + '\nСтатус: ' + sum.status + sum.usage + failures);
+    if (hasFailures) return { ok: false, error: [...failed, responseFailed ? sum.summary : ''].filter(Boolean).join('; ') };
+    // Канал дублируем только после успеха PostZen, иначе повтор создаст копии сообщений.
+    if (E('TELEGRAM_CHANNEL_ID')) {
+      try {
+        await tg('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: v.video_url, supports_streaming: true, caption: ((s.fullCaption || '') + (v.credits_text ? '\n\n' + v.credits_text : '')).slice(0, 1020) });
+      } catch (e) { await notify('⚠️ Не удалось продублировать ролик в Telegram-канал: ' + e.message.slice(0, 300)); }
+    }
     return true;
-  } catch (e) { await notify(errMsg(e)); return false; }
+  } catch (e) { await notify(errMsg(e)); return { ok: false, error: errorText(e) }; }
 }
 
 // ---------- команда generate: от расписания до сообщения «на одобрение» ----------
@@ -207,13 +213,28 @@ async function generate() {
     await deleteVideo(v.name);
     return;
   }
-  if (E('REQUIRE_APPROVAL') === 'false') { await publish(sMin, vMin); writeJson('cleanup.json', readJson('cleanup.json', []).concat([{ name: v.name, after: Date.now() + 20 * 60e3 }])); await notify(fin.engageText); return; }
+  if (E('REQUIRE_APPROVAL') === 'false') {
+    const published = await attemptPublication({
+      pending: { message_id: 0, created: Date.now(), status: 'awaiting_approval', attempts: 0, s: sMin, v: vMin },
+      store, publish, notify,
+    });
+    if (published) await notify(fin.engageText);
+    return;
+  }
 
   const sent = await tg('sendVideo', { chat_id: E('TELEGRAM_CHAT_ID'), video: v.video_url, supports_streaming: true,
     caption: ('Тема: ' + fin.topic + '\n' + (v.media_note || '') + '\n\n' + fin.caption).slice(0, 1000),
     reply_markup: { inline_keyboard: [[{ text: '✅ Опубликовать', callback_data: 'approve' }, { text: '❌ Отклонить', callback_data: 'reject' }]] } });
   await notify(fin.engageText);
-  writeJson('pending.json', { message_id: sent.result.message_id, created: Date.now(), s: sMin, v: vMin });
+  writeJson('pending.json', {
+    message_id: sent.result.message_id,
+    created: Date.now(),
+    status: 'awaiting_approval',
+    attempts: 0,
+    last_update_id: 0,
+    s: sMin,
+    v: vMin,
+  });
   log('Отправлено на одобрение, message_id=' + sent.result.message_id);
 }
 
@@ -226,18 +247,31 @@ async function poll() {
   if (keep.length !== cl.length) writeJson('cleanup.json', keep);
 
   const p = readJson('pending.json', {});
-  if (!p.message_id) { log('Нет роликов, ожидающих одобрения.'); return; }
+  if (!p.message_id) {
+    if (p.s && p.v && ['publishing', 'publication_failed'].includes(p.status)) {
+      log('Повторяем автоматическую публикацию после прошлого сбоя.');
+      await attemptPublication({ pending: p, store, publish, notify });
+    } else log('Нет роликов, ожидающих одобрения.');
+    return;
+  }
   const upd = await http(`${API.telegram}/bot${E('TELEGRAM_BOT_TOKEN')}/getUpdates?offset=-30&limit=30&timeout=0&allowed_updates=${encodeURIComponent('["message","callback_query"]')}`, { timeout: 30000, tries: 2 });
+  const allUpdates = Array.isArray(upd.result) ? upd.result : [];
+  const lastUpdateId = allUpdates.reduce((maximum, item) => Math.max(maximum, Number(item.update_id) || 0), Number(p.last_update_id) || 0);
+  // После сбоя старый callback не должен запускать публикацию на каждом poll.
+  upd.result = allUpdates.filter(item => (Number(item.update_id) || 0) > (Number(p.last_update_id) || 0));
   let decision = runCode('Разбор ответа', { input: upd, outputs: { 'Telegram: на одобрение': { result: { message_id: p.message_id } } } })[0].decision;
   const limitMin = Number(E('APPROVAL_TIMEOUT_MIN')) || 360;
-  if (!decision && Date.now() - p.created > limitMin * 60e3) decision = 'timeout';
-  if (!decision) { log('Решения пока нет.'); return; }
+  const canExpire = !['publishing', 'publication_failed'].includes(p.status);
+  if (!decision && canExpire && Date.now() - p.created > limitMin * 60e3) decision = 'timeout';
+  if (!decision) {
+    log(p.status === 'publication_failed' ? 'Жду повторного решения после ошибки публикации.' : 'Решения пока нет.');
+    return;
+  }
   log('Решение: ' + decision);
-  writeJson('pending.json', {}); // сначала снимаем «ожидание», чтобы не опубликовать дважды
   if (decision === 'approve') {
-    await publish(p.s, p.v);
-    writeJson('cleanup.json', readJson('cleanup.json', []).concat([{ name: p.v.name, after: Date.now() + 20 * 60e3 }]));
+    await attemptPublication({ pending: p, store, publish, notify, lastUpdateId });
   } else {
+    writeJson('pending.json', {});
     await deleteVideo(p.v.name);
     await notify('Ролик не опубликован (отклонён или не было ответа вовремя).');
   }
@@ -253,16 +287,20 @@ function check() {
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip=' + (skip ? 'true' : 'false') + '\n');
 }
 
-(async () => {
+async function main() {
   const cmd = process.argv[2];
   try {
     if (cmd === 'generate') await generate();
     else if (cmd === 'poll') await poll();
     else if (cmd === 'check') check();
-    else { console.log('Использование: node bot/runner.js generate|poll'); process.exitCode = 2; }
+    else { console.log('Использование: node bot/runner.js generate|poll|check'); process.exitCode = 2; }
   } catch (e) {
     console.error('ОШИБКА: ' + (e && e.stack || e));
     if (!/Gemini недоступен/.test(String(e && e.message))) await notify('⚠️ Бот остановился с ошибкой: ' + String(e && e.message || e).slice(0, 700));
     process.exitCode = 1;
   } finally { stopBuilder(); }
-})();
+}
+
+if (require.main === module) main();
+
+module.exports = { publish };

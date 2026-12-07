@@ -325,41 +325,104 @@ async function generate() {
 }
 
 // ---------- команда poll: проверка ответа в Telegram и публикация ----------
-async function poll() {
-  // отложенное удаление видео (PostZen забирает файл не мгновенно)
-  const cl = readJson('cleanup.json', []);
-  const keep = [];
-  for (const c of cl) { if (Date.now() >= c.after) await deleteVideo(c.name); else keep.push(c); }
-  if (keep.length !== cl.length) writeJson('cleanup.json', keep);
+function telegramUpdatesQuery(lastUpdateId) {
+  const cursor = Number(lastUpdateId) || 0;
+  return new URLSearchParams({
+    // Отрицательный offset подтверждает и навсегда удаляет более ранние updates.
+    // С нулевым/положительным курсором ничего не теряется между запусками Actions.
+    offset: String(cursor > 0 ? cursor + 1 : 0),
+    limit: '100',
+    timeout: '0',
+    allowed_updates: JSON.stringify(['message', 'callback_query']),
+  });
+}
 
-  const p = readJson('pending.json', {});
+async function poll(dependencies = {}) {
+  const request = dependencies.http || http;
+  const stateStore = dependencies.store || store;
+  const telegram = dependencies.tg || tg;
+  const publisher = dependencies.publish || publish;
+  const notifier = dependencies.notify || notify;
+  const removeVideo = dependencies.deleteVideo || deleteVideo;
+  const { readJson: read, writeJson: write } = stateStore;
+
+  // отложенное удаление видео (PostZen забирает файл не мгновенно)
+  const cl = read('cleanup.json', []);
+  const keep = [];
+  for (const c of cl) { if (Date.now() >= c.after) await removeVideo(c.name); else keep.push(c); }
+  if (keep.length !== cl.length) write('cleanup.json', keep);
+
+  const p = read('pending.json', {});
   if (!p.message_id) {
     if (p.s && p.v && ['publishing', 'publication_failed'].includes(p.status)) {
       log('Повторяем автоматическую публикацию после прошлого сбоя.');
-      await attemptPublication({ pending: p, store, publish, notify });
+      await attemptPublication({ pending: p, store: stateStore, publish: publisher, notify: notifier });
     } else log('Нет роликов, ожидающих одобрения.');
     return;
   }
-  const upd = await http(`${API.telegram}/bot${E('TELEGRAM_BOT_TOKEN')}/getUpdates?offset=-30&limit=30&timeout=0&allowed_updates=${encodeURIComponent('["message","callback_query"]')}`, { timeout: 30000, tries: 2 });
+  const previousUpdateId = Number(p.last_update_id) || 0;
+  const upd = await request(`${API.telegram}/bot${E('TELEGRAM_BOT_TOKEN')}/getUpdates?${telegramUpdatesQuery(previousUpdateId)}`, { timeout: 30000, tries: 2 });
   const allUpdates = Array.isArray(upd.result) ? upd.result : [];
-  const lastUpdateId = allUpdates.reduce((maximum, item) => Math.max(maximum, Number(item.update_id) || 0), Number(p.last_update_id) || 0);
+  const lastUpdateId = allUpdates.reduce((maximum, item) => Math.max(maximum, Number(item.update_id) || 0), previousUpdateId);
   // После сбоя старый callback не должен запускать публикацию на каждом poll.
-  upd.result = allUpdates.filter(item => (Number(item.update_id) || 0) > (Number(p.last_update_id) || 0));
+  upd.result = allUpdates.filter(item => (Number(item.update_id) || 0) > previousUpdateId);
+  const callbacks = upd.result.filter(item => item.callback_query).map(item => ({ ...item.callback_query, update_id: item.update_id }));
+  log(`Telegram: новых событий=${upd.result.length}, нажатий=${callbacks.length}; ожидается message_id=${p.message_id}.`);
+  for (const callback of callbacks) {
+    const message = callback.message || {};
+    const current = Number(message.message_id) === Number(p.message_id);
+    const sameChat = String(message.chat && message.chat.id) === E('TELEGRAM_CHAT_ID');
+    log(`Callback update_id=${callback.update_id || 'не указан'}, data=${callback.data || 'нет'}, message_id=${message.message_id || 'нет'}, текущий=${current ? 'да' : 'нет'}, чат совпадает=${sameChat ? 'да' : 'нет'}.`);
+  }
+
   let decision = runCode('Разбор ответа', { input: upd, outputs: { 'Telegram: на одобрение': { result: { message_id: p.message_id } } } })[0].decision;
   const limitMin = Number(E('APPROVAL_TIMEOUT_MIN')) || 360;
   const canExpire = !['publishing', 'publication_failed'].includes(p.status);
   if (!decision && canExpire && Date.now() - p.created > limitMin * 60e3) decision = 'timeout';
   if (!decision) {
-    log(p.status === 'publication_failed' ? 'Жду повторного решения после ошибки публикации.' : 'Решения пока нет.');
+    // Старые кнопки не одобряют новый ролик, но пользователь получает понятный ответ.
+    for (const callback of callbacks) {
+      const message = callback.message || {};
+      const current = Number(message.message_id) === Number(p.message_id);
+      const sameChat = String(message.chat && message.chat.id) === E('TELEGRAM_CHAT_ID');
+      if (!current && sameChat) {
+        try {
+          await telegram('answerCallbackQuery', {
+            callback_query_id: callback.id,
+            text: 'Эта кнопка от другого ролика. Нажмите кнопку под последним видео.',
+            show_alert: true,
+          });
+        } catch (error) { log('Не удалось ответить на старый callback: ' + error.message); }
+      }
+    }
+    // Курсор сохраняем даже без решения: старые события не копятся и не маскируют новые.
+    if (lastUpdateId > previousUpdateId) write('pending.json', { ...p, last_update_id: lastUpdateId });
+    log(p.status === 'publication_failed' ? 'Жду повторного решения после ошибки публикации.' : 'Подходящего решения в полученных событиях нет.');
     return;
   }
   log('Решение: ' + decision);
+  const matchedCallback = callbacks.find(callback => {
+    const message = callback.message || {};
+    const expected = decision === 'approve' ? 'approve' : 'reject';
+    return Number(message.message_id) === Number(p.message_id)
+      && String(message.chat && message.chat.id) === E('TELEGRAM_CHAT_ID')
+      && callback.data === expected;
+  });
+  if (matchedCallback) {
+    try {
+      await telegram('answerCallbackQuery', {
+        callback_query_id: matchedCallback.id,
+        text: decision === 'approve' ? 'Одобрение принято. Начинаю публикацию…' : 'Ролик отклонён.',
+      });
+    } catch (error) { log('Не удалось подтвердить callback: ' + error.message); }
+  }
   if (decision === 'approve') {
-    await attemptPublication({ pending: p, store, publish, notify, lastUpdateId });
+    await notifier('✅ Одобрение получено. Начинаю публикацию ролика…');
+    await attemptPublication({ pending: p, store: stateStore, publish: publisher, notify: notifier, lastUpdateId });
   } else {
-    writeJson('pending.json', {});
-    await deleteVideo(p.v.name);
-    await notify('Ролик не опубликован (отклонён или не было ответа вовремя).');
+    write('pending.json', {});
+    await removeVideo(p.v.name);
+    await notifier('Ролик не опубликован (отклонён или не было ответа вовремя).');
   }
 }
 
@@ -389,4 +452,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { publish, httpLong, errorDetails, configureScriptBody };
+module.exports = { publish, poll, httpLong, errorDetails, configureScriptBody, telegramUpdatesQuery };

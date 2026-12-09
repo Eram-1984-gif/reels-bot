@@ -2,7 +2,7 @@ name: Проверка одобрения
 
 on:
   schedule:
-    - cron: '*/10 12-17 * * *'
+    - - cron: '*/5 * * * *'
   workflow_dispatch: {}
 
 concurrency:

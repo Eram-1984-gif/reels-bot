@@ -234,11 +234,25 @@ async function publish(s, v) {
     if (hasFailures) return { ok: false, error: [...failed, responseFailed ? sum.summary : ''].filter(Boolean).join('; ') };
     // Канал дублируем только после успеха PostZen, иначе повтор создаст копии сообщений.
     if (E('TELEGRAM_CHANNEL_ID')) {
+      const channelCaption = ((s.fullCaption || '') + (v.credits_text ? '\n\n' + v.credits_text : '')).slice(0, 1020);
       try {
         // api.telegram.org иногда рвёт соединение (ECONNRESET) на ровном месте:
         // повторяем до 4 раз с паузами 8 секунд, иначе один сбой теряет дубль в канал.
-        await tg('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: v.video_url, supports_streaming: true, caption: ((s.fullCaption || '') + (v.credits_text ? '\n\n' + v.credits_text : '')).slice(0, 1020) }, { tries: 4, wait: 8000, timeout: 120000 });
-      } catch (e) { await notify('⚠️ Не удалось продублировать ролик в Telegram-канал после 4 попыток: ' + e.message.slice(0, 300) + '\nВидео можно отправить в канал вручную по ссылке: ' + v.video_url); }
+        await tg('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: v.video_url, supports_streaming: true, caption: channelCaption }, { tries: 4, wait: 8000, timeout: 120000 });
+      } catch (e) {
+        // Сохраняем задание: следующий запуск poll дошлёт дубль автоматически,
+        // а отложенное удаление видео его подождёт (см. poll).
+        try {
+          writeJson('channel_retry.json', {
+            name: v.name,
+            video_url: v.video_url,
+            caption: channelCaption,
+            attempts: 0,
+            created: Date.now(),
+          });
+        } catch (writeError) { log('Не удалось сохранить channel_retry.json: ' + writeError.message); }
+        await notify('⚠️ Не удалось продублировать ролик в Telegram-канал: ' + e.message.slice(0, 300) + '\nСледующий запуск poll дошлёт дубль автоматически.');
+      }
     }
     return true;
   } catch (e) { await notify(errMsg(e)); return { ok: false, error: errorText(e) }; }
@@ -348,10 +362,35 @@ async function poll(dependencies = {}) {
   const removeVideo = dependencies.deleteVideo || deleteVideo;
   const { readJson: read, writeJson: write } = stateStore;
 
-  // отложенное удаление видео (PostZen забирает файл не мгновенно)
+  // Досылка дубля в канал, если при публикации он не ушёл из-за сбоя сети.
+  const channelRetry = read('channel_retry.json', null);
+  let channelRetryPending = false;
+  if (channelRetry && channelRetry.video_url) {
+    try {
+      await telegram('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: channelRetry.video_url, supports_streaming: true, caption: channelRetry.caption || '' }, { tries: 3, wait: 8000, timeout: 120000 });
+      write('channel_retry.json', null);
+      await notifier('✅ Дубль ролика дослан в Telegram-канал после прошлого сбоя.');
+    } catch (error) {
+      const attempts = (Number(channelRetry.attempts) || 0) + 1;
+      if (attempts >= 12) {
+        write('channel_retry.json', null);
+        await notifier('⚠️ Дубль в Telegram-канал не ушёл за 12 попыток: ' + String(error.message).slice(0, 200) + '\nЗадание снято. При необходимости отправьте видео в канал вручную.');
+      } else {
+        write('channel_retry.json', { ...channelRetry, attempts, last_error: String(error.message).slice(0, 300) });
+        channelRetryPending = true;
+        log('Дубль в канал снова не ушёл (попытка ' + attempts + '/12): ' + error.message);
+      }
+    }
+  }
+
+  // отложенное удаление видео (PostZen забирает файл не мгновенно).
+  // Видео с недоставленным дублем в канал не удаляем: оно нужно для повторной отправки.
   const cl = read('cleanup.json', []);
   const keep = [];
-  for (const c of cl) { if (Date.now() >= c.after) await removeVideo(c.name); else keep.push(c); }
+  for (const c of cl) {
+    const keepForChannel = channelRetryPending && channelRetry && c.name === channelRetry.name;
+    if (Date.now() >= c.after && !keepForChannel) await removeVideo(c.name); else keep.push(c);
+  }
   if (keep.length !== cl.length) write('cleanup.json', keep);
 
   const p = read('pending.json', {});

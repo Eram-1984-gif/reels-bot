@@ -235,8 +235,10 @@ async function publish(s, v) {
     // Канал дублируем только после успеха PostZen, иначе повтор создаст копии сообщений.
     if (E('TELEGRAM_CHANNEL_ID')) {
       try {
-        await tg('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: v.video_url, supports_streaming: true, caption: ((s.fullCaption || '') + (v.credits_text ? '\n\n' + v.credits_text : '')).slice(0, 1020) });
-      } catch (e) { await notify('⚠️ Не удалось продублировать ролик в Telegram-канал: ' + e.message.slice(0, 300)); }
+        // api.telegram.org иногда рвёт соединение (ECONNRESET) на ровном месте:
+        // повторяем до 4 раз с паузами 8 секунд, иначе один сбой теряет дубль в канал.
+        await tg('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: v.video_url, supports_streaming: true, caption: ((s.fullCaption || '') + (v.credits_text ? '\n\n' + v.credits_text : '')).slice(0, 1020) }, { tries: 4, wait: 8000, timeout: 120000 });
+      } catch (e) { await notify('⚠️ Не удалось продублировать ролик в Telegram-канал после 4 попыток: ' + e.message.slice(0, 300) + '\nВидео можно отправить в канал вручную по ссылке: ' + v.video_url); }
     }
     return true;
   } catch (e) { await notify(errMsg(e)); return { ok: false, error: errorText(e) }; }

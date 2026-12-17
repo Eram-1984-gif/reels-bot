@@ -126,9 +126,9 @@ async function http(url, { method = 'GET', headers = {}, body, timeout = 60000, 
 }
 
 // Долгий локальный /build нельзя отправлять через встроенный fetch: Undici по умолчанию
-// обрывает ожидание заголовков через 5 минут, хотя AbortSignal задан на 15 минут.
+// обрывает ожидание заголовков через 5 минут, хотя AbortSignal задан на 25 минут.
 // node:http не имеет этого скрытого лимита. POST не повторяем: исход сборки после обрыва неизвестен.
-async function httpLong(url, { method = 'POST', headers = {}, body, timeout = 900000 } = {}) {
+async function httpLong(url, { method = 'POST', headers = {}, body, timeout = 1500000 } = {}) {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
     const payload = body === undefined ? null : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
@@ -301,7 +301,7 @@ async function generate() {
   // 4) сборка видео
   const builder = await startBuilder();
   let v;
-  try { v = await httpLong(builder + '/build', { method: 'POST', body: { scenes: fin.scenes, subject: fin.subject, state_update: fin.state_update, cover: fin.cover }, timeout: 900000 }); }
+  try { v = await httpLong(builder + '/build', { method: 'POST', body: { scenes: fin.scenes, subject: fin.subject, state_update: fin.state_update, cover: fin.cover }, timeout: 1500000 }); }
   catch (e) { await notify('⚠️ Не удалось собрать видео: ' + e.message.slice(0, 600)); throw e; } finally { stopBuilder(); }
   outputs['Сборка видео'] = v;
   log('Видео готово: ' + v.video_url + ' | ' + (v.media_note || ''));

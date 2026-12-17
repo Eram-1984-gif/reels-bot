@@ -124,7 +124,7 @@ def edge_synth(text: str, out: Path, attempts: int, rate: str = None, pitch: str
             raise RuntimeError("пустой аудиофайл")
         except Exception as e:  # noqa: BLE001
             last = e
-            time.sleep(min(3 * 2 ** attempt, 40))
+            time.sleep(min(2 * 2 ** attempt, 12))
     raise RuntimeError(f"не ответил после {attempts} попыток: {last}")
 
 
@@ -291,7 +291,7 @@ def piper_synth(text: str, out: Path) -> None:
 
 def clean_for_speech(text: str) -> str:
     """Готовит текст для диктора: без тире, скобок и кавычек, которые движки читают с запинками."""
-    t = text.replace("\u00a0", " ").replace("\u2011", "-")
+    t = text.replace(" ", " ").replace("‑", "-")
     t = re.sub(r"\s*[—–]\s*", ", ", t)
     t = re.sub(r"\s*[(\[]\s*", ", ", t)
     t = re.sub(r"\s*[)\]]\s*", ", ", t)
@@ -330,10 +330,11 @@ def synth_all(texts: list, wd: Path) -> list:
         files = [wd / f"v{i}.mp3" for i in range(len(texts))]
         try:
             def one(i, eng=eng):
-                synth_one(eng, clean_for_speech(texts[i]) or texts[i], files[i], attempts=8, scene_i=i, scene_n=len(texts))
+                synth_one(eng, clean_for_speech(texts[i]) or texts[i], files[i], attempts=4, scene_i=i, scene_n=len(texts))
 
             if eng == "edge" and WORKERS > 1 and len(texts) > 1:
-                with ThreadPoolExecutor(max_workers=min(WORKERS, 4)) as ex:
+                # не больше 2 параллельных озвучек: иначе Microsoft отвечает 429, и ретраи растягивают сборку
+                with ThreadPoolExecutor(max_workers=min(WORKERS, 2)) as ex:
                     for fut in [ex.submit(one, i) for i in range(len(texts))]:
                         fut.result()
             else:

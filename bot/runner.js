@@ -304,13 +304,18 @@ async function generate() {
   try { v = await httpLong(builder + '/build', { method: 'POST', body: { scenes: fin.scenes, subject: fin.subject, state_update: fin.state_update, cover: fin.cover }, timeout: 1500000 }); }
   catch (e) { await notify('⚠️ Не удалось собрать видео: ' + e.message.slice(0, 600)); throw e; } finally { stopBuilder(); }
   outputs['Сборка видео'] = v;
-  log('Видео готово: ' + v.video_url + ' | ' + (v.media_note || ''));
+  log('Видео готово: ' + v.video_url + ' | ' + (v.media_note || '') + ' | голос: ' + (v.tts_engine || '?'));
+  const engineNames = { edge: 'основной (Microsoft)', gemini: 'запасной (Gemini)', piper: 'запасной (Piper)', silero: 'запасной (Silero)' };
+  const voiceLine = 'Голос: ' + (engineNames[v.tts_engine] || v.tts_engine || 'неизвестен');
+  if (v.tts_engine && v.tts_engine !== 'edge') {
+    await notify('⚠️ Основной голос Microsoft не ответил — ролик озвучен запасным движком (' + v.tts_engine + '). Если звук роботный, отклоните: пересоберём, когда сервис восстановится.');
+  }
 
   const sMin = { topic: fin.topic, caption: fin.caption, fullCaption: fin.fullCaption, engageText: fin.engageText };
   const vMin = { name: v.name, video_url: v.video_url, credits_text: v.credits_text || '', media_note: v.media_note || '' };
 
   if (E('PUBLISH_TO_INSTAGRAM') === 'false') {
-    await tg('sendVideo', { chat_id: E('TELEGRAM_CHAT_ID'), video: v.video_url, supports_streaming: true, caption: ('Тема: ' + fin.topic + '\n\n' + fin.fullCaption).slice(0, 1000) });
+    await tg('sendVideo', { chat_id: E('TELEGRAM_CHAT_ID'), video: v.video_url, supports_streaming: true, caption: ('Тема: ' + fin.topic + '\n' + voiceLine + '\n\n' + fin.fullCaption).slice(0, 1000) });
     await notify(fin.engageText);
     await deleteVideo(v.name);
     return;
@@ -325,7 +330,7 @@ async function generate() {
   }
 
   const sent = await tg('sendVideo', { chat_id: E('TELEGRAM_CHAT_ID'), video: v.video_url, supports_streaming: true,
-    caption: ('Тема: ' + fin.topic + '\n' + (v.media_note || '') + '\n\n' + fin.caption).slice(0, 1000),
+    caption: ('Тема: ' + fin.topic + '\n' + (v.media_note || '') + '\n' + voiceLine + '\n\n' + fin.caption).slice(0, 1000),
     reply_markup: { inline_keyboard: [[{ text: '✅ Опубликовать', callback_data: 'approve' }, { text: '❌ Отклонить', callback_data: 'reject' }]] } });
   await notify(fin.engageText);
   writeJson('pending.json', {

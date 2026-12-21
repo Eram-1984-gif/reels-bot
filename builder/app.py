@@ -124,7 +124,9 @@ def edge_synth(text: str, out: Path, attempts: int, rate: str = None, pitch: str
             raise RuntimeError("пустой аудиофайл")
         except Exception as e:  # noqa: BLE001
             last = e
-            time.sleep(min(2 * 2 ** attempt, 12))
+            # Серверы Microsoft обновляются волнами: один узел отвечает 403/1006, соседний работает.
+            # Паузы подлиннее дают шанс приземлиться на здоровый узел.
+            time.sleep(min(2 * 2 ** attempt, 25))
     raise RuntimeError(f"не ответил после {attempts} попыток: {last}")
 
 
@@ -320,17 +322,18 @@ def synth_one(eng: str, text: str, out: Path, attempts: int, scene_i: int = 0, s
         piper_synth(text, out)
 
 
-def synth_all(texts: list, wd: Path) -> list:
+def synth_all(texts: list, wd: Path) -> tuple:
     """Озвучивает ВСЕ сцены одним движком и одним голосом. Если TTS_FALLBACK=false (по умолчанию),
     запасные голоса не используются: при сбое ошибка, и n8n повторяет сборку.
-    Для edge-tts сцены озвучиваются параллельно (BUILD_WORKERS), остальные движки по очереди."""
+    Для edge-tts сцены озвучиваются параллельно (BUILD_WORKERS), остальные движки по очереди.
+    Возвращает (файлы, движок): движок попадает в отчёт о сборке."""
     engines = ENGINES if FALLBACK else ENGINES[:1]
     errors = []
     for k, eng in enumerate(engines):
         files = [wd / f"v{i}.mp3" for i in range(len(texts))]
         try:
             def one(i, eng=eng):
-                synth_one(eng, clean_for_speech(texts[i]) or texts[i], files[i], attempts=4, scene_i=i, scene_n=len(texts))
+                synth_one(eng, clean_for_speech(texts[i]) or texts[i], files[i], attempts=6, scene_i=i, scene_n=len(texts))
 
             if eng == "edge" and WORKERS > 1 and len(texts) > 1:
                 # не больше 2 параллельных озвучек: иначе Microsoft отвечает 429, и ретраи растягивают сборку
@@ -343,7 +346,7 @@ def synth_all(texts: list, wd: Path) -> list:
                         time.sleep(1.5)  # пауза между запросами, чтобы не ловить 429
                     one(i)
             print(f"[builder] озвучка: {eng}", flush=True)
-            return files
+            return files, eng
         except Exception as e:  # noqa: BLE001
             errors.append(f"{eng}: {e}")
             for f in files:
@@ -836,7 +839,7 @@ def build(req: BuildRequest):
             print(f"[builder] этап «{name}»: {timings[name]} с", flush=True)
             t_stage[0] = now
 
-        voices = synth_all([sc.text for sc in req.scenes], wd)
+        voices, tts_engine = synth_all([sc.text for sc in req.scenes], wd)
         lap("озвучка")
 
         subject = (req.subject or "").strip()
@@ -979,7 +982,7 @@ def build(req: BuildRequest):
             except Exception as e:  # noqa: BLE001
                 print(f"[builder] не удалось сохранить состояние: {e}", flush=True)
         print(f"[builder] всего: {round(sum(timings.values()), 1)} с, этапы: {timings}", flush=True)
-        return {"video_url": video_url, "name": out_name, "duration": round(cursor, 1), "cover_url": cover_url, "credits_text": credits_text, "timings": timings, "media_note": media_note}
+        return {"video_url": video_url, "name": out_name, "duration": round(cursor, 1), "cover_url": cover_url, "credits_text": credits_text, "timings": timings, "media_note": media_note, "tts_engine": tts_engine}
     except HTTPException:
         raise
     except Exception as e:  # noqa: BLE001

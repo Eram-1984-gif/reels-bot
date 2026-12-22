@@ -315,7 +315,7 @@ async function generate() {
   const vMin = { name: v.name, video_url: v.video_url, credits_text: v.credits_text || '', media_note: v.media_note || '' };
 
   if (E('PUBLISH_TO_INSTAGRAM') === 'false') {
-    await tg('sendVideo', { chat_id: E('TELEGRAM_CHAT_ID'), video: v.video_url, supports_streaming: true, caption: ('Тема: ' + fin.topic + '\n' + voiceLine + '\n\n' + fin.fullCaption).slice(0, 1000) });
+    await tg('sendVideo', { chat_id: E('TELEGRAM_CHAT_ID'), video: v.video_url, supports_streaming: true, caption: ('Тема: ' + fin.topic + '\n' + voiceLine + '\n\n' + fin.fullCaption).slice(0, 1000) }, { tries: 3, wait: 8000, timeout: 180000 });
     await notify(fin.engageText);
     await deleteVideo(v.name);
     return;
@@ -329,9 +329,12 @@ async function generate() {
     return;
   }
 
+  // Видео собрано и лежит в Supabase — отправка в Telegram не должна валить весь запуск
+  // из-за одного таймаута: 3 попытки с паузами 8 секунд, на попытку 3 минуты.
   const sent = await tg('sendVideo', { chat_id: E('TELEGRAM_CHAT_ID'), video: v.video_url, supports_streaming: true,
     caption: ('Тема: ' + fin.topic + '\n' + (v.media_note || '') + '\n' + voiceLine + '\n\n' + fin.caption).slice(0, 1000),
-    reply_markup: { inline_keyboard: [[{ text: '✅ Опубликовать', callback_data: 'approve' }, { text: '❌ Отклонить', callback_data: 'reject' }]] } });
+    reply_markup: { inline_keyboard: [[{ text: '✅ Опубликовать', callback_data: 'approve' }, { text: '❌ Отклонить', callback_data: 'reject' }]] } },
+    { tries: 3, wait: 8000, timeout: 180000 });
   await notify(fin.engageText);
   writeJson('pending.json', {
     message_id: sent.result.message_id,

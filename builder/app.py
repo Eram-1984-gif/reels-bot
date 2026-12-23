@@ -53,7 +53,7 @@ SILERO_SPEAKER = os.environ.get("SILERO_SPEAKER") or "xenia"
 PIPER_VOICE = os.environ.get("PIPER_VOICE") or "ru_RU-irina-medium"
 PIPER_DIR = Path(os.environ.get("PIPER_DIR") or "/voices")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
-GEMINI_TTS_MODEL = os.environ.get("GEMINI_TTS_MODEL") or "gemini-3.1-flash-tts-preview"
+GEMINI_TTS_MODEL = os.environ.get("GEMINI_TTS_MODEL") or "gemini-3.8-flash-tts"
 GEMINI_TTS_VOICE = os.environ.get("GEMINI_TTS_VOICE") or "Kore"
 MUSIC_DIR = Path(os.environ.get("MUSIC_DIR", "/music"))
 WORK = Path(os.environ.get("WORK_DIR", "/work"))
@@ -109,6 +109,14 @@ def duration(path) -> float:
     return float(out.strip())
 
 
+def _retry_pause(attempt: int, attempts: int, base: float = 2, cap: float = 25) -> None:
+    """Экспоненциальная пауза с jitter; после последней попытки не спим."""
+    if attempt >= attempts - 1:
+        return
+    ceiling = min(base * 2 ** attempt, cap)
+    time.sleep(random.uniform(ceiling * 0.5, ceiling))
+
+
 def edge_synth(text: str, out: Path, attempts: int, rate: str = None, pitch: str = None) -> None:
     """Озвучка через edge-tts. Сервис Microsoft иногда отвечает 429/403 или «звук не получен»."""
     last = None
@@ -124,9 +132,9 @@ def edge_synth(text: str, out: Path, attempts: int, rate: str = None, pitch: str
             raise RuntimeError("пустой аудиофайл")
         except Exception as e:  # noqa: BLE001
             last = e
-            # Серверы Microsoft обновляются волнами: один узел отвечает 403/1006, соседний работает.
-            # Паузы подлиннее дают шанс приземлиться на здоровый узел.
-            time.sleep(min(2 * 2 ** attempt, 25))
+            # 403/1006 и обрывы соединения часто временные: следующий узел может ответить нормально.
+            print(f"[builder] edge-tts попытка {attempt + 1}/{attempts}: {str(e)[:300]}", flush=True)
+            _retry_pause(attempt, attempts, base=2, cap=25)
     raise RuntimeError(f"не ответил после {attempts} попыток: {last}")
 
 
@@ -183,13 +191,6 @@ def edge_expressive(text: str, out: Path, attempts: int, scene_i: int, scene_n: 
             pth.unlink(missing_ok=True)
 
 
-_GEMINI_VOICE_FORMS = [
-    lambda v: {"voice": v},
-    lambda v: {"prebuiltVoiceConfig": {"voiceName": v}},
-]
-_gemini_form = [0]  # какая форма запроса сработала
-
-
 def _pcm_to_mp3(raw: bytes, out: Path) -> None:
     src = out.with_suffix(".raw")
     src.write_bytes(raw)
@@ -203,51 +204,86 @@ def _pcm_to_mp3(raw: bytes, out: Path) -> None:
         src.unlink(missing_ok=True)
 
 
+def _gemini_audio(payload: dict) -> bytes:
+    """Берёт последний аудиоблок Interactions API: steps → model_output → content → audio.data."""
+    blocks = []
+    for step in payload.get("steps") or []:
+        if step.get("type") != "model_output":
+            continue
+        for block in step.get("content") or []:
+            if block.get("type") == "audio" and block.get("data"):
+                blocks.append(block["data"])
+    if not blocks:
+        raise ValueError("аудиоблок не найден")
+    raw = base64.b64decode(blocks[-1], validate=True)
+    if not raw:
+        raise ValueError("пустое аудио")
+    return raw
+
+
+def _gemini_diagnostic(payload) -> str:
+    """Короткая причина пустого ответа без выгрузки всего JSON в лог."""
+    if not isinstance(payload, dict):
+        return "ответ не является JSON-объектом"
+    details = []
+    containers = [payload] + list(payload.get("steps") or [])
+    for container in containers:
+        for key in ("finishReason", "finish_reason", "status", "error"):
+            value = container.get(key)
+            if value and f"{key}={value}" not in details:
+                details.append(f"{key}={value}")
+    step_types = [str(step.get("type", "?")) for step in payload.get("steps") or []]
+    content_types = sorted({str(block.get("type", "?"))
+                            for step in payload.get("steps") or []
+                            for block in step.get("content") or []})
+    if step_types:
+        details.append("steps=" + ",".join(step_types))
+    if content_types:
+        details.append("content=" + ",".join(content_types))
+    return "; ".join(details) or "структура ответа неизвестна"
+
+
 def gemini_synth(text: str, out: Path, attempts: int = 6) -> None:
-    """Запасная озвучка через Gemini TTS (бесплатный тариф, тот же ключ, что и для сценария)."""
+    """Запасная озвучка через Gemini 3.8 TTS и Interactions API."""
     if not GEMINI_KEY:
         raise RuntimeError("не задан GEMINI_API_KEY")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_TTS_MODEL}:generateContent"
+    url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+    body = {
+        "model": GEMINI_TTS_MODEL,
+        "input": [{"type": "user_input", "content": [{"type": "text", "text": text}]}],
+        "response_format": {"type": "audio"},
+        "generation_config": {"speech_config": [{"voice": GEMINI_TTS_VOICE}]},
+    }
     last = None
     for attempt in range(attempts):
-        for form_idx in [_gemini_form[0]] + [i for i in range(len(_GEMINI_VOICE_FORMS)) if i != _gemini_form[0]]:
-            body = {
-                "contents": [{"role": "user", "parts": [{"text": text}]}],
-                "generationConfig": {
-                    "responseModalities": ["AUDIO"],
-                    "speechConfig": {"voiceConfig": _GEMINI_VOICE_FORMS[form_idx](GEMINI_TTS_VOICE)},
-                },
-            }
-            try:
-                r = httpx.post(url, json=body, headers={"x-goog-api-key": GEMINI_KEY}, timeout=180)
-            except Exception as e:  # noqa: BLE001
-                last = e
-                break
-            if r.status_code == 400:
-                last = f"400: {r.text[:300]}"
-                continue  # пробуем другую форму запроса
-            if r.status_code == 429 and "limit: 0" in r.text:
-                raise RuntimeError("бесплатный лимит Gemini TTS для этого ключа равен нулю")
-            if r.status_code in (429, 500, 502, 503, 504):
-                last = f"{r.status_code}: {r.text[:200]}"
-                break
-            if r.status_code >= 300:
-                raise RuntimeError(f"{r.status_code}: {r.text[:300]}")
-            try:
-                parts = r.json()["candidates"][0]["content"]["parts"]
-                data = next((p.get("inlineData") or p.get("inline_data") for p in parts
-                             if p.get("inlineData") or p.get("inline_data")), None)
-                raw = base64.b64decode(data["data"])
-                if not raw:
-                    raise ValueError("пустое аудио")
-            except Exception as e:  # noqa: BLE001
-                last = f"неожиданный ответ: {e}"
-                break
-            _gemini_form[0] = form_idx
-            _pcm_to_mp3(raw, out)
-            return
-        time.sleep(min(5 * 2 ** attempt, 60))
-    raise RuntimeError(f"не ответил после {attempts} попыток: {last}")
+        try:
+            r = httpx.post(url, json=body, headers={"x-goog-api-key": GEMINI_KEY}, timeout=180)
+        except Exception as e:  # noqa: BLE001
+            last = f"сетевая ошибка: {e}"
+            print(f"[builder] Gemini TTS попытка {attempt + 1}/{attempts}: {last}", flush=True)
+            _retry_pause(attempt, attempts, base=5, cap=60)
+            continue
+        if r.status_code == 429 and "limit: 0" in r.text:
+            raise RuntimeError("бесплатный лимит Gemini TTS для этого ключа равен нулю")
+        if r.status_code in (429, 500, 502, 503, 504):
+            last = f"HTTP {r.status_code}: {r.text[:300]}"
+            print(f"[builder] Gemini TTS попытка {attempt + 1}/{attempts}: {last}", flush=True)
+            _retry_pause(attempt, attempts, base=5, cap=60)
+            continue
+        if r.status_code >= 300:
+            raise RuntimeError(f"Gemini TTS HTTP {r.status_code}: {r.text[:500]}")
+        payload = None
+        try:
+            payload = r.json()
+            raw = _gemini_audio(payload)
+        except Exception as e:  # noqa: BLE001
+            last = f"HTTP 200 без пригодного аудио: {e}; {_gemini_diagnostic(payload)}"
+            print(f"[builder] Gemini TTS попытка {attempt + 1}/{attempts}: {last}", flush=True)
+            _retry_pause(attempt, attempts, base=5, cap=60)
+            continue
+        _pcm_to_mp3(raw, out)
+        return
+    raise RuntimeError(f"Gemini TTS не ответил после {attempts} попыток: {last}")
 
 
 _silero: dict = {}
@@ -293,7 +329,7 @@ def piper_synth(text: str, out: Path) -> None:
 
 def clean_for_speech(text: str) -> str:
     """Готовит текст для диктора: без тире, скобок и кавычек, которые движки читают с запинками."""
-    t = text.replace(" ", " ").replace("‑", "-")
+    t = text.replace(" ", " ").replace("‑", "-")
     t = re.sub(r"\s*[—–]\s*", ", ", t)
     t = re.sub(r"\s*[(\[]\s*", ", ", t)
     t = re.sub(r"\s*[)\]]\s*", ", ", t)
@@ -394,7 +430,7 @@ def with_retry(label: str, fn, attempts: int = 5):
             code = getattr(getattr(e, "response", None), "status_code", None)
             if code and code < 500 and code != 429:
                 break
-            time.sleep(min(2 * 2 ** i, 20))
+            _retry_pause(i, attempts, base=2, cap=20)
     raise RuntimeError(f"{label}: {last}")
 
 

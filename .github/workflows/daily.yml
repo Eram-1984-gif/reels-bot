@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: '0,30 12-14 * * *'
   workflow_dispatch: {}
+  repository_dispatch:
+    types: [daily]
 
 concurrency:
   group: reels-bot

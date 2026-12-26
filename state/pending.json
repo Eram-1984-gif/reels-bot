@@ -1,9 +1,9 @@
 {
  "message_id": 265,
  "created": 1798297534393,
- "status": "awaiting_approval",
- "attempts": 0,
- "last_update_id": 0,
+ "status": "publication_failed",
+ "attempts": 1,
+ "last_update_id": 252399149,
  "s": {
   "topic": "Дудинка",
   "caption": "Как живут люди в самом северном крупном порту мира? Дудинка удивляет своими условиями и суровым климатом.",
@@ -15,5 +15,7 @@
   "video_url": "https://kuetoehfagbhhgaevxun.supabase.co/storage/v1/object/public/reels/reel_20261226_180519_2aad99d7.mp4",
   "credits_text": "Фото: See in Source. (CC BY 2.5, Wikimedia Commons); Ninara from Helsinki, Finland (CC BY 2.0, Wikimedia Commons); Ninaras (CC BY 4.0, Wikimedia Commons); Timur V. Voronkov (CC BY 3.0, Wikimedia Commons); Dr. Andreas Hugentobler (CC BY 2.0 de, Wikimedia Commons)",
   "media_note": "Картинки по теме: 6 из 6"
- }
+ },
+ "last_attempt": 1798297606803,
+ "last_error": "instagram: 402 - {\"error\":\"PLAN_LIMIT:The Free plan includes 20 posts per month and 20 have been used. Upgrade your plan to publish more. Upgrade at https://app.postzen.dev/billing?source=post_limit_error&utm_source=api&utm_medium=error&utm_campaign=post_cap. Your first month on any monthly plan is 30% off until 2026-12-28T15:31:04.727Z.\",\"code\":\"paymentRequired\",\"reason\":\"freePostLimitExceeded\",\"documentationUrl\":\"https://docs.postzen.dev/api-reference/connect/create-connect-url\",\"dashboardUrl\":\"https://app.pos"
 }

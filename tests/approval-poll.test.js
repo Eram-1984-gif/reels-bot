@@ -132,3 +132,58 @@ test('poll: callback другого чата игнорируется без о�
   assert.equal(telegramCalls, 0);
   assert.equal(store.readJson('pending.json', {}).last_update_id, 502);
 });
+
+test('poll: успешная досылка в канал сохраняет отметку против повторов', async t => {
+  const { store } = makeStore(t);
+  store.writeJson('channel_success.json', null);
+  store.writeJson('channel_retry.json', {
+    name: 'test.mp4',
+    video_url: 'https://cdn.example/test.mp4',
+    caption: 'Описание',
+    attempts: 1,
+  });
+  let channelVideos = 0;
+
+  await poll({
+    http: async () => ({ ok: true, result: [] }),
+    store,
+    tg: async method => {
+      if (method === 'sendVideo') channelVideos += 1;
+      return { ok: true };
+    },
+    publish: async () => { throw new Error('PostZen не должен вызываться без нового одобрения'); },
+    notify: async () => {},
+    deleteVideo: async () => {},
+  });
+
+  assert.equal(channelVideos, 1);
+  assert.equal(store.readJson('channel_retry.json', null), null);
+  assert.equal(store.readJson('channel_success.json', null).name, 'test.mp4');
+});
+
+test('poll: подтверждённый ролик не отправляется повторно из старого channel_retry', async t => {
+  const { store } = makeStore(t);
+  store.writeJson('channel_success.json', { name: 'test.mp4', sent_at: 1000 });
+  store.writeJson('channel_retry.json', {
+    name: 'test.mp4',
+    video_url: 'https://cdn.example/test.mp4',
+    caption: 'Описание',
+    attempts: 1,
+  });
+  let channelVideos = 0;
+
+  await poll({
+    http: async () => ({ ok: true, result: [] }),
+    store,
+    tg: async method => {
+      if (method === 'sendVideo') channelVideos += 1;
+      return { ok: true };
+    },
+    publish: async () => true,
+    notify: async () => {},
+    deleteVideo: async () => {},
+  });
+
+  assert.equal(channelVideos, 0);
+  assert.equal(store.readJson('channel_retry.json', null), null);
+});

@@ -206,56 +206,83 @@ async function deleteVideo(name) {
   }
 }
 
-// ---------- публикация (PostZen + канал Telegram) ----------
+// ---------- публикация (PostZen + независимый канал Telegram) ----------
+async function sendChannelCopy(s, v) {
+  if (!E('TELEGRAM_CHANNEL_ID')) return;
+  const channelCaption = ((s.fullCaption || '') + (v.credits_text ? '\n\n' + v.credits_text : '')).slice(0, 1020);
+  const delivered = readJson('channel_success.json', null);
+  if (delivered && delivered.name === v.name) {
+    log('Telegram-канал: ролик ' + v.name + ' уже отправлен, повтор пропущен.');
+    return;
+  }
+  try {
+    // api.telegram.org иногда рвёт соединение (ECONNRESET) на ровном месте:
+    // повторяем до 4 раз с паузами 8 секунд, иначе один сбой теряет дубль в канал.
+    await tg('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: v.video_url, supports_streaming: true, caption: channelCaption }, { tries: 4, wait: 8000, timeout: 120000 });
+  } catch (e) {
+    // Сохраняем задание: следующий запуск poll дошлёт дубль автоматически,
+    // а отложенное удаление видео его подождёт (см. poll).
+    try {
+      writeJson('channel_retry.json', {
+        name: v.name,
+        video_url: v.video_url,
+        caption: channelCaption,
+        attempts: 0,
+        created: Date.now(),
+      });
+    } catch (writeError) { log('Не удалось сохранить channel_retry.json: ' + writeError.message); }
+    await notify('⚠️ Не удалось продублировать ролик в Telegram-канал: ' + e.message.slice(0, 300) + '\nСледующий запуск poll дошлёт дубль автоматически.');
+    return;
+  }
+
+  // Отметка не зависит от результата PostZen: повтор Instagram не создаст копию в канале.
+  writeJson('channel_success.json', { name: v.name, sent_at: Date.now() });
+  const retry = readJson('channel_retry.json', null);
+  if (retry && retry.name === v.name) writeJson('channel_retry.json', null);
+}
+
 async function publish(s, v) {
+  let result;
   if (E('PUBLISH_PROVIDER').toLowerCase() !== 'postzen') {
     await notify('⚠️ В версии для GitHub публикация работает только через PostZen. Поставьте PUBLISH_PROVIDER=postzen.');
-    return { ok: false, error: 'PUBLISH_PROVIDER должен быть postzen' };
-  }
-  const auth = { Authorization: 'Bearer ' + E('POSTZEN_API_KEY') };
-  const errMsg = e => '⚠️ PostZen не опубликовал ролик: ' + String(e.message || e).slice(0, 700);
-  let reqs;
-  try {
-    const acc = await http(`${API.postzen}/v1/accounts`, { headers: auth, timeout: 60000 });
-    reqs = runCode('PostZen: запрос', { input: acc, outputs: { 'Итоговый сценарий': s, 'Сборка видео': v } });
-  } catch (e) { await notify(errMsg(e)); return { ok: false, error: errorText(e) }; }
-  const rows = [], failed = [];
-  for (const r of reqs) {
-    try { rows.push(await http(`${API.postzen}/v1/posts`, { method: 'POST', headers: { ...auth, 'x-request-id': r.requestId }, body: r.body, timeout: 60000 })); }
-    catch (e) { failed.push(r.platform + ': ' + e.message); await notify(errMsg(new Error(r.platform + ': ' + e.message))); }
-  }
-  if (!rows.length) return { ok: false, error: failed.join('; ') || 'PostZen не принял ни одного запроса' };
-  try {
-    const sum = runCode('PostZen: итог', { inputs: rows, outputs: { 'PostZen: запрос': reqs[0] } })[0];
-    const responseFailed = /⚠️ Не вышло:/.test(sum.summary);
-    const hasFailures = failed.length > 0 || responseFailed;
-    const failures = failed.length ? '\n⚠️ Требуют повтора: ' + failed.join('; ') : '';
-    await notify((hasFailures ? '⚠️ ' : '✅ ') + sum.summary + ' через PostZen: ' + s.topic + '\nСтатус: ' + sum.status + sum.usage + failures);
-    if (hasFailures) return { ok: false, error: [...failed, responseFailed ? sum.summary : ''].filter(Boolean).join('; ') };
-    // Канал дублируем только после успеха PostZen, иначе повтор создаст копии сообщений.
-    if (E('TELEGRAM_CHANNEL_ID')) {
-      const channelCaption = ((s.fullCaption || '') + (v.credits_text ? '\n\n' + v.credits_text : '')).slice(0, 1020);
-      try {
-        // api.telegram.org иногда рвёт соединение (ECONNRESET) на ровном месте:
-        // повторяем до 4 раз с паузами 8 секунд, иначе один сбой теряет дубль в канал.
-        await tg('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: v.video_url, supports_streaming: true, caption: channelCaption }, { tries: 4, wait: 8000, timeout: 120000 });
-      } catch (e) {
-        // Сохраняем задание: следующий запуск poll дошлёт дубль автоматически,
-        // а отложенное удаление видео его подождёт (см. poll).
+    result = { ok: false, error: 'PUBLISH_PROVIDER должен быть postzen' };
+  } else {
+    const auth = { Authorization: 'Bearer ' + E('POSTZEN_API_KEY') };
+    const errMsg = e => '⚠️ PostZen не опубликовал ролик: ' + String(e.message || e).slice(0, 700);
+    let reqs;
+    try {
+      const acc = await http(`${API.postzen}/v1/accounts`, { headers: auth, timeout: 60000 });
+      reqs = runCode('PostZen: запрос', { input: acc, outputs: { 'Итоговый сценарий': s, 'Сборка видео': v } });
+    } catch (e) {
+      await notify(errMsg(e));
+      result = { ok: false, error: errorText(e) };
+    }
+    if (reqs) {
+      const rows = [], failed = [];
+      for (const r of reqs) {
+        try { rows.push(await http(`${API.postzen}/v1/posts`, { method: 'POST', headers: { ...auth, 'x-request-id': r.requestId }, body: r.body, timeout: 60000 })); }
+        catch (e) { failed.push(r.platform + ': ' + e.message); await notify(errMsg(new Error(r.platform + ': ' + e.message))); }
+      }
+      if (!rows.length) result = { ok: false, error: failed.join('; ') || 'PostZen не принял ни одного запроса' };
+      else {
         try {
-          writeJson('channel_retry.json', {
-            name: v.name,
-            video_url: v.video_url,
-            caption: channelCaption,
-            attempts: 0,
-            created: Date.now(),
-          });
-        } catch (writeError) { log('Не удалось сохранить channel_retry.json: ' + writeError.message); }
-        await notify('⚠️ Не удалось продублировать ролик в Telegram-канал: ' + e.message.slice(0, 300) + '\nСледующий запуск poll дошлёт дубль автоматически.');
+          const sum = runCode('PostZen: итог', { inputs: rows, outputs: { 'PostZen: запрос': reqs[0] } })[0];
+          const responseFailed = /⚠️ Не вышло:/.test(sum.summary);
+          const hasFailures = failed.length > 0 || responseFailed;
+          const failures = failed.length ? '\n⚠️ Требуют повтора: ' + failed.join('; ') : '';
+          await notify((hasFailures ? '⚠️ ' : '✅ ') + sum.summary + ' через PostZen: ' + s.topic + '\nСтатус: ' + sum.status + sum.usage + failures);
+          result = hasFailures
+            ? { ok: false, error: [...failed, responseFailed ? sum.summary : ''].filter(Boolean).join('; ') }
+            : true;
+        } catch (e) { await notify(errMsg(e)); result = { ok: false, error: errorText(e) }; }
       }
     }
-    return true;
-  } catch (e) { await notify(errMsg(e)); return { ok: false, error: errorText(e) }; }
+  }
+
+  // Telegram не зависит от лимита или доступности PostZen. Отметка внутри
+  // sendChannelCopy не даёт повторным попыткам создать дубликат сообщения.
+  await sendChannelCopy(s, v);
+  return result;
 }
 
 // ---------- команда generate: от расписания до сообщения «на одобрение» ----------
@@ -372,21 +399,32 @@ async function poll(dependencies = {}) {
 
   // Досылка дубля в канал, если при публикации он не ушёл из-за сбоя сети.
   const channelRetry = read('channel_retry.json', null);
+  const channelSuccess = read('channel_success.json', null);
   let channelRetryPending = false;
   if (channelRetry && channelRetry.video_url) {
-    try {
-      await telegram('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: channelRetry.video_url, supports_streaming: true, caption: channelRetry.caption || '' }, { tries: 3, wait: 8000, timeout: 120000 });
+    if (channelSuccess && channelSuccess.name === channelRetry.name) {
+      // Прямая отправка уже подтверждена: старое задание повтора только удаляем.
       write('channel_retry.json', null);
-      await notifier('✅ Дубль ролика дослан в Telegram-канал после прошлого сбоя.');
-    } catch (error) {
-      const attempts = (Number(channelRetry.attempts) || 0) + 1;
-      if (attempts >= 12) {
+    } else {
+      let sent = false;
+      try {
+        await telegram('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: channelRetry.video_url, supports_streaming: true, caption: channelRetry.caption || '' }, { tries: 3, wait: 8000, timeout: 120000 });
+        sent = true;
+      } catch (error) {
+        const attempts = (Number(channelRetry.attempts) || 0) + 1;
+        if (attempts >= 12) {
+          write('channel_retry.json', null);
+          await notifier('⚠️ Дубль в Telegram-канал не ушёл за 12 попыток: ' + String(error.message).slice(0, 200) + '\nЗадание снято. При необходимости отправьте видео в канал вручную.');
+        } else {
+          write('channel_retry.json', { ...channelRetry, attempts, last_error: String(error.message).slice(0, 300) });
+          channelRetryPending = true;
+          log('Дубль в канал снова не ушёл (попытка ' + attempts + '/12): ' + error.message);
+        }
+      }
+      if (sent) {
+        write('channel_success.json', { name: channelRetry.name, sent_at: Date.now() });
         write('channel_retry.json', null);
-        await notifier('⚠️ Дубль в Telegram-канал не ушёл за 12 попыток: ' + String(error.message).slice(0, 200) + '\nЗадание снято. При необходимости отправьте видео в канал вручную.');
-      } else {
-        write('channel_retry.json', { ...channelRetry, attempts, last_error: String(error.message).slice(0, 300) });
-        channelRetryPending = true;
-        log('Дубль в канал снова не ушёл (попытка ' + attempts + '/12): ' + error.message);
+        await notifier('✅ Дубль ролика дослан в Telegram-канал после прошлого сбоя.');
       }
     }
   }

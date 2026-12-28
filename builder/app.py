@@ -59,6 +59,26 @@ WORKERS = max(1, min(6, int(os.environ.get("BUILD_WORKERS") or 3)))
 _SEL_LOCK = threading.Lock()
 MEDIA_STRICT = (os.environ.get("MEDIA_STRICT") or "true").lower() != "false"
 _STOP_WORDS = {"incident", "mystery", "case", "affair", "disappearance", "the", "and", "from", "with", "history", "event"}
+_AMBIGUOUS_VISUAL_WORDS = {
+    "animal", "animals", "nature", "signal", "system", "space", "scene",
+    "photo", "image", "picture", "history", "mystery", "incident", "event",
+}
+# Для неоднозначных названий недостаточно совпадения одного общего слова.
+# Таблица задаёт подтверждающий контекст и явно конфликтующие предметы.
+_VISUAL_DISAMBIGUATION = (
+    {
+        "trigger": ("wow", "signal"),
+        "accept": (
+            "wow", "big ear", "jerry ehman", "ehman", "radio telescope",
+            "radio astronomy", "observatory", "computer printout", "6equj5",
+            "hydrogen line", "1420 mhz", "seti",
+        ),
+        "reject": (
+            "railway", "railroad", "train", "locomotive", "traffic light",
+            "signal system", "audio", "wow flutter", "sound mixer", "concert",
+        ),
+    },
+)
 VIDEO_FILTER = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1"
 app = FastAPI(title="reels-builder")
 
@@ -453,6 +473,39 @@ _ART_LOCK = threading.Lock()
 _ART_CACHE: dict = {}
 
 
+def _normalise_visual_text(value) -> str:
+    text = html.unescape(re.sub(r"<[^>]+>", " ", str(value or ""))).lower()
+    return re.sub(r"\s+", " ", re.sub(r"[-_/–—]+", " ", text)).strip()
+
+
+def _visual_words(source) -> list:
+    return [w for w in re.findall(r"[a-zа-я0-9]{3,}", _normalise_visual_text(source))
+            if w not in _STOP_WORDS]
+
+
+def _visual_word_hit(hay: str, word: str) -> bool:
+    # Короткие значимые слова (Wow) сохраняем; длинные сравниваем по устойчивому началу.
+    prefix = word[:8] if len(word) > 8 else word
+    return bool(re.search(r"\b" + re.escape(prefix), hay))
+
+
+def _visual_text_matches(hay, source) -> bool:
+    hay = _normalise_visual_text(hay)
+    source = _normalise_visual_text(source)
+    if not hay or not source:
+        return False
+    for rule in _VISUAL_DISAMBIGUATION:
+        if all(_visual_word_hit(source, word) for word in rule["trigger"]):
+            if any(_normalise_visual_text(term) in hay for term in rule["reject"]):
+                return False
+            return any(_normalise_visual_text(term) in hay for term in rule["accept"])
+    specific = [w for w in _visual_words(source) if w not in _AMBIGUOUS_VISUAL_WORDS]
+    if not specific:
+        return False
+    # Для конкретной сцены нужны все её содержательные слова, а не любое одно.
+    return all(_visual_word_hit(hay, word) for word in specific)
+
+
 def archive_image(query: str, dest: Path, used: set, credits: list | None = None, subject: str = "") -> bool:
     IIPROPS = {"prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 1600,
                "iiextmetadatafilter": "LicenseShortName|Restrictions|NonFree|Artist|ImageDescription|ObjectName|Categories"}
@@ -491,10 +544,9 @@ def archive_image(query: str, dest: Path, used: set, credits: list | None = None
                 pages0 = []
             _ART_CACHE[key] = pages0
             return pages0
-    needles = [w for w in re.findall(r"[a-zа-я0-9]{4,}", (subject or "").lower()) if w not in _STOP_WORDS]
+    match_source = " ".join(x for x in (subject, query[9:] if article else query) if x).strip()
     if article:
         pages = _article_pages()
-        needles = []
     else:
         r = with_retry("Wikimedia: поиск изображения", _search)
         pages = list(((r.json().get("query") or {}).get("pages") or {}).values())
@@ -518,10 +570,10 @@ def archive_image(query: str, dest: Path, used: set, credits: list | None = None
             continue
         if min(ii.get("width", 0), ii.get("height", 0)) < 600:
             continue
-        if needles:
-            hay = " ".join([str(pg.get("title", "")), str((meta.get("ObjectName") or {}).get("value", "")), re.sub(r"<[^>]+>", " ", str((meta.get("ImageDescription") or {}).get("value", ""))), str((meta.get("Categories") or {}).get("value", ""))]).lower()
-            if not any(n in hay for n in needles):
-                continue
+        hay = " ".join([str(pg.get("title", "")), str((meta.get("ObjectName") or {}).get("value", "")), re.sub(r"<[^>]+>", " ", str((meta.get("ImageDescription") or {}).get("value", ""))), str((meta.get("Categories") or {}).get("value", ""))])
+        # Даже картинки из выбранной статьи обязаны подтверждать объект сцены.
+        if not _visual_text_matches(hay, match_source):
+            continue
         url = ii.get("thumburl") or ii.get("url")
         if not url:
             continue
@@ -644,13 +696,17 @@ def _photo_sources():
     return sources + [("Openverse", _openverse_photo_search), ("WordPress Photos", _wordpress_photo_search)]
 
 
-def _photo_matches(hit, query, subject):
-    source = subject or query
-    words = [w for w in re.findall(r"[a-zа-я0-9]{4,}", (source or "").lower()) if w not in _STOP_WORDS]
-    if not words:
-        return True
-    tags = (hit.get("tags") or "").lower()
-    return any(re.search(r"\b" + re.escape(w[:8]), tags) for w in words)
+def _photo_matches(hit, query, subject=""):
+    tags = hit.get("tags") or ""
+    # Конкретный запрос сцены важнее глобального subject. Subject нужен только
+    # как контекст неоднозначности либо как запасной вариант при пустом запросе.
+    source = query or subject
+    context = " ".join(x for x in (subject, source) if x)
+    for rule in _VISUAL_DISAMBIGUATION:
+        normalised = _normalise_visual_text(context)
+        if all(_visual_word_hit(normalised, word) for word in rule["trigger"]):
+            return _visual_text_matches(tags, context)
+    return _visual_text_matches(tags, source)
 
 
 def _download_photo(hit, dest):
@@ -722,9 +778,7 @@ def image_to_clip(img: Path, seconds: float, dest: Path, variant: int = 0) -> No
         zp = f"z='1.1':x='(iw-iw/zoom)*(1-on/{frames})':{cy}"
     else:
         zp = f"z='min(zoom+0.0006,1.12)':x='iw/2-(iw/zoom/2)':{cy}"
-    fc = "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=40:8,eq=brightness=-0.08[bg];[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,scale=2160:3840," + f"zoompan={zp}:d={frames}:s=1080x1080:fps=30,format=yuv420p[v]"
-    # Исправляем размер вывода отдельно, чтобы сохранить вертикальный формат.
-    fc = fc.replace("s=1080x1080", "s=1080x1920")
+    fc = "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=40:8,eq=brightness=-0.08[bg];[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,scale=2160:3840," + f"zoompan={zp}:d={frames}:s=1080x1920:fps=30,format=yuv420p[v]"
     run(["ffmpeg", "-y", "-loop", "1", "-i", str(img), "-filter_complex", fc, "-map", "[v]", "-frames:v", str(frames), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", str(dest)])
 
 
@@ -810,7 +864,7 @@ def upload(path: Path, name: str, content_type: str = "video/mp4") -> str:
         elif r.status_code in (401, 403):
             hint = " Проверьте ключ SUPABASE_SERVICE_KEY."
         elif r.status_code == 404 or "Bucket not found" in r.text:
-            hint = " Проверьте, что бакет «SUPABASE_BUCKET» создан."
+            hint = f" Проверьте, что бакет «{SUPABASE_BUCKET}» создан."
         msg = f"Supabase {r.status_code}: {r.text[:300]}.{hint}"
         if r.status_code < 500 and r.status_code != 429:
             raise NoRetry(msg)
@@ -902,6 +956,26 @@ def health():
     return {"ok": True}
 
 
+def plan_scene_media(req: BuildRequest, own: list, wd: Path, job: str) -> list:
+    """Не переносит изображение другой сцены: без совпадения безопасна карточка."""
+    plan = []
+    for i, sc in enumerate(req.scenes):
+        if own[i]:
+            plan.append(("own", own[i], 0))
+            continue
+        card = wd / f"card{i}.jpg"
+        try:
+            try:
+                from .cover import make_card
+            except ImportError:
+                from cover import make_card
+            make_card((sc.card_text or sc.text)[:90], card, seed=f"{job}{i}")
+        except Exception as e:
+            raise RuntimeError(f"Не удалось создать карточку для сцены {i + 1}: {e}")
+        plan.append(("card", card, i % 4))
+    return plan
+
+
 @app.post("/build")
 def build(req: BuildRequest):
     if not 3 <= len(req.scenes) <= 12:
@@ -916,17 +990,19 @@ def build(req: BuildRequest):
         subject = (req.subject or "").strip(); n_scenes = len(req.scenes)
         def acquire(i):
             sc = req.scenes[i]; archive_qs, photo_qs = [], []
-            for q in (sc.archive_query.strip(), subject, ("@article:" + subject) if subject else ""):
+            # Пустой archive_query означает, что подходящего реального кадра нет.
+            # Не подменяем его общей статьёй или глобальным объектом всего ролика.
+            for q in (sc.archive_query.strip(),):
                 if q and q not in archive_qs:
                     archive_qs.append(q)
-            for q in (sc.archive_query.strip(), sc.search_query.strip(), sc.search_query_alt.strip(), subject):
-                if q and q not in photo_qs:
+            for q in (sc.archive_query.strip(), sc.search_query.strip(), sc.search_query_alt.strip()):
+                if q and not q.startswith("@article:") and q not in photo_qs:
                     photo_qs.append(q)
             if ARCHIVE_ENABLED:
                 for q in archive_qs:
                     try:
                         img = wd / f"i{i}.img"
-                        if archive_image(q, img, used_archive, credits, subject):
+                        if archive_image(q, img, used_archive, credits):
                             return img
                     except Exception as e:
                         print(f"[builder] сцена {i + 1}: изображение «{q}» не получено: {e}", flush=True)
@@ -943,26 +1019,9 @@ def build(req: BuildRequest):
         else:
             own = [acquire(i) for i in range(n_scenes)]
         lap("поиск изображений")
-        pool = [p for p in own if p]; plan = []; reuse_n = 0
-        for i in range(n_scenes):
-            if own[i]:
-                plan.append(("own", own[i], 0))
-            elif MEDIA_STRICT or not PIXABAY_KEY:
-                if pool:
-                    src = pool[reuse_n % len(pool)]; reuse_n += 1
-                    plan.append(("reuse", src, 1 + (reuse_n // len(pool)) % 3 if len(pool) else 1))
-                else:
-                    sc = req.scenes[i]; card = wd / f"card{i}.jpg"
-                    try:
-                        from cover import make_card
-                        make_card((sc.card_text or sc.text)[:90], card, seed=f"{job}{i}")
-                    except Exception as e:
-                        raise RuntimeError(f"Не удалось создать карточку для сцены {i + 1}: {e}")
-                    plan.append(("card", card, i % 4))
-            else:
-                plan.append(("stock", None, 0))
+        plan = plan_scene_media(req, own, wd, job)
         kinds = [k for k, _, _ in plan]
-        media_note = f"Картинки по теме: {kinds.count('own')} из {n_scenes}" + (f", повтор кадра другой съёмкой: {kinds.count('reuse')}" if kinds.count('reuse') else "") + (f", текстовых карточек: {kinds.count('card')}" if kinds.count('card') else "") + (f", стока: {kinds.count('stock')}" if kinds.count('stock') else "")
+        media_note = f"Кадры, прошедшие фильтр сцены: {kinds.count('own')} из {n_scenes}, текстовых карточек: {kinds.count('card')}"
         print(f"[builder] {media_note}", flush=True)
         def make_scene(i):
             sc = req.scenes[i]; kind, src, variant = plan[i]; voice, clip, seg = voices[i], wd / f"c{i}.mp4", wd / f"s{i}.mp4"

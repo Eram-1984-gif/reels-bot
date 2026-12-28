@@ -10,6 +10,7 @@ const nodeHttps = require('node:https');
 const ROOT = path.resolve(__dirname, '..');
 const STATE_DIR = process.env.STATE_DIR || path.join(ROOT, 'state');
 const { createStateStore, attemptPublication, errorText } = require('./publication-state');
+const { findScriptFactIssues } = require('./script-facts');
 const WF = JSON.parse(fs.readFileSync(path.join(__dirname, 'workflow.json'), 'utf8'));
 const CODE = Object.fromEntries(WF.nodes.filter(n => n.parameters && n.parameters.jsCode).map(n => [n.name, n.parameters.jsCode]));
 
@@ -324,6 +325,13 @@ async function generate() {
   const fin = runCode('Итоговый сценарий', { input: qa, outputs })[0];
   outputs['Итоговый сценарий'] = fin;
   if (fin.risk !== 'low') { await notify('⚠️ Тема «' + fin.topic + '» отклонена фактчекером: ' + fin.issues); log('Тема отклонена: ' + fin.issues); return; }
+  const deterministicIssues = findScriptFactIssues(fin);
+  if (deterministicIssues.length) {
+    const details = deterministicIssues.join('; ');
+    await notify('⚠️ Тема «' + fin.topic + '» остановлена проверкой опорных фактов: ' + details + '\nРолик не собран и не опубликован.');
+    log('Детерминированная проверка фактов отклонила сценарий: ' + details);
+    return;
+  }
 
   // 4) сборка видео
   const builder = await startBuilder();

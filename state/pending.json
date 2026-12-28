@@ -1,21 +1,19 @@
 {
- "message_id": 278,
- "created": 1798470501556,
- "status": "publication_failed",
- "attempts": 2,
- "last_update_id": 252399153,
+ "message_id": 288,
+ "created": 1798494635245,
+ "status": "awaiting_approval",
+ "attempts": 0,
+ "last_update_id": 0,
  "s": {
-  "topic": "Космическая загадка сигнала Вью",
-  "caption": "Таинственный сигнал из глубин космоса взбудоражил ученых. Что это было? Продолжение в серии.",
-  "fullCaption": "🔎 Дело №5: Сигнал Вау (серия 1 из 5)\n\nТаинственный сигнал из глубин космоса взбудоражил ученых. Что это было? Продолжение в серии.\n\n#космос #загадка #наука #тайна #space #mystery #Дело5\n\n🤖 Озвучка и монтаж созданы с помощью ИИ",
-  "engageText": "💬 Для комментариев к этому ролику\n\n📌 Закреплённый комментарий (вставьте сразу после публикации):\nКак вы думаете, был ли этот сигнал посланием от внеземного разума?\n\n↩️ Готовые ответы:\n1. Если пишут: «Это точно инопланетяне?»\n   Ответ: Ученые до сих пор не нашли подтверждения внеземного происхождения сигнала.\n\n2. Если пишут: «А почему его назвали именно так?»\n   Ответ: Джерри Эйман написал слово Wow на распечатке от удивления.\n\n3. Если пишут: «Его пытались поймать снова?»\n   Ответ: Да, радиотелескопы неоднократно сканировали этот участок неба, но безрезультатно.\n\n4. Если пишут: «Это мог быть спутник?»\n   Ответ: Рассматривалась версия отражения сигнала от космического мусора, но она не подтверждена.\n\n5. Если пишут: «Жду вторую серию!»\n   Ответ: Скоро расскажем все подробности."
+  "topic": "Сигнал Вау",
+  "caption": "Куда указывал загадочный радиосигнал? Исследуем загадочную точку в созвездии Стрельца в новом эпизоде.",
+  "fullCaption": "🔎 Дело №5: Сигнал Вау (серия 2 из 5)\n\nКуда указывал загадочный радиосигнал? Исследуем загадочную точку в созвездии Стрельца в новом эпизоде.\n\n#сигналвау #астрономия #тайныкосмоса #делономер5 #наука #загадки #cosmos #history #Дело5\n\n🤖 Озвучка и монтаж созданы с помощью ИИ",
+  "engageText": "💬 Для комментариев к этому ролику\n\n📌 Закреплённый комментарий (вставьте сразу после публикации):\nКак думаете, что могло находиться в пустой точке космоса? Пишите свои версии в комментариях.\n\n↩️ Готовые ответы:\n1. Если пишут: «Там точно ничего не было?»\n   Ответ: Астрономы не зафиксировали там крупных объектов в момент приема.\n\n2. Если пишут: «Это мог быть сбой техники?»\n   Ответ: Ученые сразу исключили земные помехи, но природа сигнала остается загадкой.\n\n3. Если пишут: «Астероиды там были?»\n   Ответ: В зоне приема не нашлось известных астероидов или планет.\n\n4. Если пишут: «Почему сигнал больше не повторялся?»\n   Ответ: Многочисленные попытки поймать его снова не принесли результатов.\n\n5. Если пишут: «Когда следующая серия?»\n   Ответ: Продолжение уже скоро, следите за обновлениями канала."
  },
  "v": {
-  "name": "reel_20261228_180756_848a3193.mp4",
-  "video_url": "https://kuetoehfagbhhgaevxun.supabase.co/storage/v1/object/public/reels/reel_20261228_180756_848a3193.mp4",
-  "credits_text": "Фото: Richard Nevell (CC BY 4.0, Wikimedia Commons); Thomas's Pics (CC BY 2.0, Wikimedia Commons); pixabay: emkanicepic / Pixabay: https://pixabay.com/photos/signal-system-railroad-transport-4501892/",
-  "media_note": "Картинки по теме: 7 из 7"
- },
- "last_attempt": 1798473038778,
- "last_error": "instagram: 402 - {\"error\":\"PLAN_LIMIT:The Free plan includes 20 posts per month and 20 have been used. Upgrade your plan to publish more. Upgrade at https://app.postzen.dev/billing?source=post_limit_error&utm_source=api&utm_medium=error&utm_campaign=post_cap.\",\"code\":\"paymentRequired\",\"reason\":\"freePostLimitExceeded\",\"documentationUrl\":\"https://docs.postzen.dev/api-reference/connect/create-connect-url\",\"dashboardUrl\":\"https://app.postzen.dev/billing\",\"upgradeUrl\":\"https://app.postzen.dev/billing?source=api_post_"
+  "name": "reel_20261229_005006_e8c1f5d9.mp4",
+  "video_url": "https://kuetoehfagbhhgaevxun.supabase.co/storage/v1/object/public/reels/reel_20261229_005006_e8c1f5d9.mp4",
+  "credits_text": "Фото: pixabay: Silkester / Pixabay: https://pixabay.com/photos/effelsberg-radio-telescope-telescope-6930896/; pixabay: liz0001 / Pixabay: https://pixabay.com/photos/astronomy-university-grove-turn-935658/; pixabay: StockSnap / Pixabay: https://pixabay.com/photos/building-infrastructure-highland-2602194/",
+  "media_note": "Кадры, прошедшие фильтр сцены: 3 из 7, текстовых карточек: 4"
+ }
 }

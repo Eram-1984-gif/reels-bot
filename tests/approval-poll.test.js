@@ -9,7 +9,7 @@ process.env.TELEGRAM_CHAT_ID = '12345';
 process.env.POSTZEN_TOKEN = 'test-token';
 process.env.STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'reels-approval-module-'));
 
-const { poll, telegramUpdatesQuery, telegramRetryStatus } = require('../bot/runner.js');
+const { poll, telegramUpdatesQuery, telegramRetryStatus, isStaleScheduledRun } = require('../bot/runner.js');
 const { createStateStore } = require('../bot/publication-state.js');
 
 function makeStore(t) {
@@ -44,6 +44,15 @@ test('cursor: первый запрос не отбрасывает updates, с�
   assert.equal(telegramUpdatesQuery(500).get('offset'), '501');
   assert.equal(telegramUpdatesQuery(500).get('limit'), '100');
   assert.deepEqual(JSON.parse(telegramUpdatesQuery(500).get('allowed_updates')), ['message', 'callback_query']);
+});
+
+test('schedule: запуск после полуночи МСК не занимает следующий день', () => {
+  // Фактический run 52392336635: 28.12 21:46 UTC = 29.12 00:46 МСК.
+  const delayed = Date.UTC(2026, 11, 28, 21, 46, 20);
+  assert.equal(isStaleScheduledRun(delayed, 'schedule'), true);
+  assert.equal(isStaleScheduledRun(delayed, 'repository_dispatch'), false);
+  assert.equal(isStaleScheduledRun(delayed, 'workflow_dispatch'), false);
+  assert.equal(isStaleScheduledRun(Date.UTC(2026, 11, 29, 12, 0), 'schedule'), false);
 });
 
 test('poll: callback старого сообщения не публикует текущий ролик и сохраняет cursor', async t => {
@@ -131,6 +140,28 @@ test('poll: callback другого чата игнорируется без о�
   assert.equal(publishes, 0);
   assert.equal(telegramCalls, 0);
   assert.equal(store.readJson('pending.json', {}).last_update_id, 502);
+});
+
+test('poll: ожидание дольше шести часов не удаляет неодобренный ролик', async t => {
+  const { store } = makeStore(t);
+  const pending = store.readJson('pending.json', {});
+  store.writeJson('pending.json', { ...pending, created: Date.now() - 7 * 60 * 60 * 1000 });
+  let deletions = 0;
+  let publishes = 0;
+
+  await poll({
+    http: async () => ({ ok: true, result: [] }),
+    store,
+    tg: async () => ({ ok: true }),
+    publish: async () => { publishes++; return true; },
+    notify: async () => {},
+    deleteVideo: async () => { deletions++; },
+  });
+
+  assert.equal(deletions, 0);
+  assert.equal(publishes, 0);
+  assert.equal(store.readJson('pending.json', {}).status, 'awaiting_approval');
+  assert.equal(store.readJson('pending.json', {}).message_id, 142);
 });
 
 test('poll: успешная досылка в канал сохраняет отметку против повторов', async t => {

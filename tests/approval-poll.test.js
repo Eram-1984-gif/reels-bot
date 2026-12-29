@@ -9,7 +9,7 @@ process.env.TELEGRAM_CHAT_ID = '12345';
 process.env.POSTZEN_TOKEN = 'test-token';
 process.env.STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'reels-approval-module-'));
 
-const { poll, telegramUpdatesQuery } = require('../bot/runner.js');
+const { poll, telegramUpdatesQuery, telegramRetryStatus } = require('../bot/runner.js');
 const { createStateStore } = require('../bot/publication-state.js');
 
 function makeStore(t) {
@@ -186,4 +186,67 @@ test('poll: подтверждённый ролик не отправляетс�
 
   assert.equal(channelVideos, 0);
   assert.equal(store.readJson('channel_retry.json', null), null);
+});
+
+
+test('Telegram retry: только явный 429 разрешает автоматический повтор', () => {
+  assert.equal(telegramRetryStatus(Object.assign(new Error('rate'), { httpStatus: 429 })), 'retryable');
+  assert.equal(telegramRetryStatus(Object.assign(new Error('forbidden'), { httpStatus: 403 })), 'blocked');
+  assert.equal(telegramRetryStatus(Object.assign(new Error('server'), { httpStatus: 503 })), 'unknown');
+  assert.equal(telegramRetryStatus(new Error('response lost')), 'unknown');
+});
+
+test('poll: неизвестный результат Telegram не повторяется и видео сохраняется', async t => {
+  const { store } = makeStore(t);
+  store.writeJson('channel_retry.json', {
+    name: 'test.mp4', video_url: 'https://cdn.example/test.mp4',
+    caption: 'Описание', status: 'unknown', attempts: 0,
+  });
+  store.writeJson('cleanup.json', [{ name: 'test.mp4', after: 0 }]);
+  let sends = 0;
+  let deletions = 0;
+
+  await poll({
+    http: async () => ({ ok: true, result: [] }),
+    store,
+    tg: async () => { sends += 1; return { ok: true }; },
+    publish: async () => true,
+    notify: async () => {},
+    deleteVideo: async () => { deletions += 1; },
+  });
+
+  assert.equal(sends, 0);
+  assert.equal(deletions, 0);
+  assert.equal(store.readJson('channel_retry.json').status, 'unknown');
+  assert.equal(store.readJson('cleanup.json').length, 1);
+});
+
+test('poll: явный 429 повторяется и после успеха маркер очищается', async t => {
+  const { store } = makeStore(t);
+  store.writeJson('channel_retry.json', {
+    name: 'test.mp4', video_url: 'https://cdn.example/test.mp4',
+    caption: 'Описание', status: 'retryable', attempts: 0,
+  });
+  let sends = 0;
+
+  const dependencies = {
+    http: async () => ({ ok: true, result: [] }),
+    store,
+    tg: async method => {
+      if (method !== 'sendVideo') return { ok: true };
+      sends += 1;
+      if (sends === 1) throw Object.assign(new Error('429 later'), { httpStatus: 429 });
+      return { ok: true };
+    },
+    publish: async () => true,
+    notify: async () => {},
+    deleteVideo: async () => {},
+  };
+
+  await poll(dependencies);
+  assert.equal(store.readJson('channel_retry.json').attempts, 1);
+  await poll(dependencies);
+  assert.equal(sends, 2);
+  assert.equal(store.readJson('channel_retry.json'), null);
+  assert.equal(store.readJson('channel_success.json').name, 'test.mp4');
 });

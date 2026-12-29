@@ -44,6 +44,36 @@ class VisualSourceTests(unittest.TestCase):
         self.assertTrue(app._photo_matches(telescope, "radio telescope", "Wow signal"))
         self.assertTrue(app._photo_matches(printout, "Wow signal", "Wow signal"))
 
+    def test_wow_signal_russian_subject_rejects_fennec_and_uses_card(self):
+        fennec = app._photo(
+            "pixabay", "10215590", "https://example.test/fennec.jpg", 1200, 1600,
+            "fennec, fox, desert, sand, sunset", "Author / Pixabay",
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(app, "_photo_sources", return_value=[("Pixabay", lambda *a, **k: [fennec])]), \
+             patch.object(app, "with_retry", side_effect=lambda label, fn, attempts=5: fn()), \
+             patch.object(app, "_download_photo") as download:
+            result = app.topic_photo(
+                ["desert"], Path(directory) / "fennec.img", set(), [], "Сигнал Вау")
+        self.assertFalse(result)
+        download.assert_not_called()
+
+        req = app.BuildRequest(scenes=[app.Scene(
+            text="Радиотелескоп Big Ear сканировал сектор неба.",
+            search_query="desert",
+        )])
+        with tempfile.TemporaryDirectory() as directory, \
+             patch("builder.cover.make_card") as make_card:
+            plan = app.plan_scene_media(req, [None], Path(directory), "wow-fennec")
+        self.assertEqual(plan[0][0], "card")
+        make_card.assert_called_once()
+
+        telescope = app._photo(
+            "pixabay", "6930896", "https://example.test/telescope.jpg", 1200, 1600,
+            "Effelsberg radio telescope observatory", "Author / Pixabay",
+        )
+        self.assertTrue(app._photo_matches(telescope, "desert", "Сигнал Вау"))
+
     def test_short_scene_word_wow_is_not_discarded(self):
         hit = app._photo("commons", "wow", "https://example.test/wow.jpg", 1200, 1600,
                          "Wow signal printout", "Author")

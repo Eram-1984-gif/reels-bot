@@ -67,15 +67,22 @@ _AMBIGUOUS_VISUAL_WORDS = {
 # Таблица задаёт подтверждающий контекст и явно конфликтующие предметы.
 _VISUAL_DISAMBIGUATION = (
     {
-        "trigger": ("wow", "signal"),
+        "triggers": (
+            ("wow", "signal"), ("сигнал", "вау"),
+            ("big", "ear"), ("большое", "ухо"),
+        ),
         "accept": (
-            "wow", "big ear", "jerry ehman", "ehman", "radio telescope",
-            "radio astronomy", "observatory", "computer printout", "6equj5",
-            "hydrogen line", "1420 mhz", "seti",
+            "wow", "сигнал вау", "big ear", "большое ухо",
+            "jerry ehman", "джерри эман", "ehman", "radio telescope",
+            "радиотелескоп", "radio astronomy", "радиоастрономия",
+            "observatory", "обсерватория", "computer printout", "распечатка",
+            "6equj5", "hydrogen line", "линия водорода", "1420 mhz", "seti",
         ),
         "reject": (
             "railway", "railroad", "train", "locomotive", "traffic light",
             "signal system", "audio", "wow flutter", "sound mixer", "concert",
+            "fennec", "fox", "desert", "sand", "sunset", "animal",
+            "фенек", "лиса", "лисица", "пустыня", "песок", "животное",
         ),
     },
 )
@@ -182,7 +189,7 @@ def edge_expressive(text: str, out: Path, attempts: int, scene_i: int, scene_n: 
         for pth in parts:
             cmd += ["-i", str(pth)]
         chain = "".join(f"[{i}:a]aresample=44100,aformat=channel_layouts=mono,apad=pad_dur={PAUSE if i < len(parts) - 1 else 0}[a{i}];" for i in range(len(parts)))
-        chain += "".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[o]"
+        chain += "".join(f"[a{i}]" for i in range(len(parts))) + "concat=n=" + str(len(parts)) + ":v=0:a=1[o]"
         run(cmd + ["-filter_complex", chain, "-map", "[o]", "-c:a", "libmp3lame", "-b:a", "128k", str(out)])
     finally:
         for pth in parts:
@@ -303,7 +310,7 @@ def piper_synth(text: str, out: Path) -> None:
         run([sys.executable, "-m", "piper.download_voices", PIPER_VOICE, "--data-dir", str(PIPER_DIR)])
     wav = out.with_suffix(".wav")
     try:
-        run([sys.executable, "-m", "piper", "-m", PIPER_VOICE, "--data-dir", str(PIPER_DIR), "-f", str(wav), "--", text])
+        run([sys.executable, "-m", "piper", "-m", str(model), "--data-dir", str(PIPER_DIR), "-f", str(wav), "--", text])
         run(["ffmpeg", "-y", "-i", str(wav), "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k", str(out)])
     finally:
         wav.unlink(missing_ok=True)
@@ -489,13 +496,20 @@ def _visual_word_hit(hay: str, word: str) -> bool:
     return bool(re.search(r"\b" + re.escape(prefix), hay))
 
 
+def _visual_rule_applies(rule, source) -> bool:
+    return any(
+        all(_visual_word_hit(source, word) for word in trigger)
+        for trigger in rule["triggers"]
+    )
+
+
 def _visual_text_matches(hay, source) -> bool:
     hay = _normalise_visual_text(hay)
     source = _normalise_visual_text(source)
     if not hay or not source:
         return False
     for rule in _VISUAL_DISAMBIGUATION:
-        if all(_visual_word_hit(source, word) for word in rule["trigger"]):
+        if _visual_rule_applies(rule, source):
             if any(_normalise_visual_text(term) in hay for term in rule["reject"]):
                 return False
             return any(_normalise_visual_text(term) in hay for term in rule["accept"])
@@ -704,7 +718,7 @@ def _photo_matches(hit, query, subject=""):
     context = " ".join(x for x in (subject, source) if x)
     for rule in _VISUAL_DISAMBIGUATION:
         normalised = _normalise_visual_text(context)
-        if all(_visual_word_hit(normalised, word) for word in rule["trigger"]):
+        if _visual_rule_applies(rule, normalised):
             return _visual_text_matches(tags, context)
     return _visual_text_matches(tags, source)
 

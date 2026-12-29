@@ -503,9 +503,7 @@ async function poll(dependencies = {}) {
   }
 
   let decision = runCode('Разбор ответа', { input: upd, outputs: { 'Telegram: на одобрение': { result: { message_id: p.message_id } } } })[0].decision;
-  const limitMin = Number(E('APPROVAL_TIMEOUT_MIN')) || 360;
-  const canExpire = !['publishing', 'publication_failed'].includes(p.status);
-  if (!decision && canExpire && Date.now() - p.created > limitMin * 60e3) decision = 'timeout';
+  // Ожидание владельца — не отказ и не сбой. Ролик удаляется только после явного reject.
   if (!decision) {
     // Старые кнопки не одобряют новый ролик, но пользователь получает понятный ответ.
     for (const callback of callbacks) {
@@ -549,17 +547,26 @@ async function poll(dependencies = {}) {
   } else {
     write('pending.json', {});
     await removeVideo(p.v.name);
-    await notifier('Ролик не опубликован (отклонён или не было ответа вовремя).');
+    await notifier('Ролик отклонён и не будет опубликован.');
   }
 }
 
 // ---------- команда check: нужен ли запуск сегодня (чтобы не тратить минуты на установку) ----------
+function isStaleScheduledRun(ms = Date.now(), eventName = process.env.GITHUB_EVENT_NAME) {
+  if (eventName !== 'schedule') return false;
+  const mskDay = mkNow(ms).toFormat('yyyy-MM-dd');
+  const utcDay = new Date(ms).toISOString().slice(0, 10);
+  return mskDay !== utcDay;
+}
+
 function check() {
   const manual = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' || E('FORCE_RUN') === 'true';
   const st = readJson('state.json', {});
   const today = mkNow().toFormat('yyyy-MM-dd');
-  const skip = !manual && st.last_date === today;
-  log(skip ? 'Ролик за сегодня уже сделан, пропускаем.' : 'Нужно делать ролик.');
+  const staleSchedule = isStaleScheduledRun();
+  const skip = staleSchedule || (!manual && st.last_date === today);
+  if (staleSchedule) log('Запоздавший scheduled-запуск пришёл после полуночи МСК: новый день не занимаем, ждём точный внешний запуск.');
+  else log(skip ? 'Ролик за сегодня уже сделан, пропускаем.' : 'Нужно делать ролик.');
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip=' + (skip ? 'true' : 'false') + '\n');
 }
 
@@ -579,4 +586,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { publish, poll, httpLong, errorDetails, configureScriptBody, telegramUpdatesQuery, telegramRetryStatus };
+module.exports = { publish, poll, httpLong, errorDetails, configureScriptBody, telegramUpdatesQuery, telegramRetryStatus, isStaleScheduledRun };

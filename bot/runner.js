@@ -115,11 +115,16 @@ async function http(url, { method = 'GET', headers = {}, body, timeout = 60000, 
     try {
       const res = await fetch(url, { method, headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)), signal: AbortSignal.timeout(timeout) });
       const text = await res.text();
-      if (!res.ok) throw new Error(res.status + ' - ' + text.slice(0, 500));
+      if (!res.ok) {
+        const error = new Error(res.status + ' - ' + text.slice(0, 500));
+        error.httpStatus = res.status;
+        throw error;
+      }
       if (as === 'text') return text;
       try { return JSON.parse(text); } catch (e) { return text ? { data: text } : {}; }
     } catch (e) {
       last = new Error(errorDetails(e), { cause: e });
+      if (Number.isInteger(e.httpStatus)) last.httpStatus = e.httpStatus;
       if (i < tries) await sleep(wait);
     }
   }
@@ -208,6 +213,15 @@ async function deleteVideo(name) {
 }
 
 // ---------- публикация (PostZen + независимый канал Telegram) ----------
+function telegramRetryStatus(error) {
+  // 429 — сервер явно не принял сообщение и указал режим повтора.
+  if (error && error.httpStatus === 429) return 'retryable';
+  // Остальные HTTP-ответы требуют исправления запроса/доступа, а не бесконечного цикла.
+  if (Number.isInteger(error && error.httpStatus) && error.httpStatus < 500) return 'blocked';
+  // Обрыв после отправки и 5xx не доказывают, что Telegram не создал сообщение.
+  return 'unknown';
+}
+
 async function sendChannelCopy(s, v) {
   if (!E('TELEGRAM_CHANNEL_ID')) return;
   const channelCaption = ((s.fullCaption || '') + (v.credits_text ? '\n\n' + v.credits_text : '')).slice(0, 1020);
@@ -216,23 +230,32 @@ async function sendChannelCopy(s, v) {
     log('Telegram-канал: ролик ' + v.name + ' уже отправлен, повтор пропущен.');
     return;
   }
+  const existingRetry = readJson('channel_retry.json', null);
+  if (existingRetry && existingRetry.name === v.name && ['unknown', 'blocked'].includes(existingRetry.status)) {
+    log('Telegram-канал: повтор ' + v.name + ' заблокирован до сверки с каналом (' + existingRetry.status + ').');
+    return;
+  }
   try {
-    // api.telegram.org иногда рвёт соединение (ECONNRESET) на ровном месте:
-    // повторяем до 4 раз с паузами 8 секунд, иначе один сбой теряет дубль в канал.
-    await tg('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: v.video_url, supports_streaming: true, caption: channelCaption }, { tries: 4, wait: 8000, timeout: 120000 });
+    // POST без idempotency key нельзя повторять после обрыва ответа: Telegram мог
+    // уже создать сообщение. Явный 429 безопасен, неизвестный исход требует сверки.
+    await tg('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: v.video_url, supports_streaming: true, caption: channelCaption }, { tries: 1, timeout: 120000 });
   } catch (e) {
-    // Сохраняем задание: следующий запуск poll дошлёт дубль автоматически,
-    // а отложенное удаление видео его подождёт (см. poll).
+    const status = telegramRetryStatus(e);
     try {
       writeJson('channel_retry.json', {
         name: v.name,
         video_url: v.video_url,
         caption: channelCaption,
         attempts: 0,
+        status,
+        last_error: String(e.message || e).slice(0, 300),
         created: Date.now(),
       });
     } catch (writeError) { log('Не удалось сохранить channel_retry.json: ' + writeError.message); }
-    await notify('⚠️ Не удалось продублировать ролик в Telegram-канал: ' + e.message.slice(0, 300) + '\nСледующий запуск poll дошлёт дубль автоматически.');
+    const advice = status === 'retryable'
+      ? 'Следующий запуск poll повторит отправку: сервер явно вернул 429.'
+      : 'Автоматический повтор остановлен до сверки с каналом, чтобы не создать дубль.';
+    await notify('⚠️ Не удалось подтвердить дубль в Telegram-канал: ' + e.message.slice(0, 300) + '\n' + advice);
     return;
   }
 
@@ -405,7 +428,8 @@ async function poll(dependencies = {}) {
   const removeVideo = dependencies.deleteVideo || deleteVideo;
   const { readJson: read, writeJson: write } = stateStore;
 
-  // Досылка дубля в канал, если при публикации он не ушёл из-за сбоя сети.
+  // Досылка дубля в канал разрешена после явного 429. При потере ответа
+  // задание и видео сохраняются, но повтор вслепую блокируется до сверки.
   const channelRetry = read('channel_retry.json', null);
   const channelSuccess = read('channel_success.json', null);
   let channelRetryPending = false;
@@ -413,18 +437,26 @@ async function poll(dependencies = {}) {
     if (channelSuccess && channelSuccess.name === channelRetry.name) {
       // Прямая отправка уже подтверждена: старое задание повтора только удаляем.
       write('channel_retry.json', null);
+    } else if (['unknown', 'blocked'].includes(channelRetry.status)) {
+      channelRetryPending = true;
+      log('Telegram-канал: автоматический повтор ' + channelRetry.name + ' остановлен (' + channelRetry.status + '), нужна сверка с каналом.');
     } else {
       let sent = false;
       try {
-        await telegram('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: channelRetry.video_url, supports_streaming: true, caption: channelRetry.caption || '' }, { tries: 3, wait: 8000, timeout: 120000 });
+        await telegram('sendVideo', { chat_id: E('TELEGRAM_CHANNEL_ID'), video: channelRetry.video_url, supports_streaming: true, caption: channelRetry.caption || '' }, { tries: 1, timeout: 120000 });
         sent = true;
       } catch (error) {
+        const status = telegramRetryStatus(error);
         const attempts = (Number(channelRetry.attempts) || 0) + 1;
-        if (attempts >= 12) {
+        if (status !== 'retryable') {
+          write('channel_retry.json', { ...channelRetry, attempts, status, last_error: String(error.message).slice(0, 300) });
+          channelRetryPending = true;
+          await notifier('⚠️ Результат повторной отправки в Telegram-канал не подтверждён. Автоматические попытки остановлены до сверки с каналом: ' + String(error.message).slice(0, 200));
+        } else if (attempts >= 12) {
           write('channel_retry.json', null);
           await notifier('⚠️ Дубль в Telegram-канал не ушёл за 12 попыток: ' + String(error.message).slice(0, 200) + '\nЗадание снято. При необходимости отправьте видео в канал вручную.');
         } else {
-          write('channel_retry.json', { ...channelRetry, attempts, last_error: String(error.message).slice(0, 300) });
+          write('channel_retry.json', { ...channelRetry, attempts, status, last_error: String(error.message).slice(0, 300) });
           channelRetryPending = true;
           log('Дубль в канал снова не ушёл (попытка ' + attempts + '/12): ' + error.message);
         }
@@ -547,4 +579,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { publish, poll, httpLong, errorDetails, configureScriptBody, telegramUpdatesQuery };
+module.exports = { publish, poll, httpLong, errorDetails, configureScriptBody, telegramUpdatesQuery, telegramRetryStatus };

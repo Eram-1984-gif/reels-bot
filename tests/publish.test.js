@@ -147,3 +147,33 @@ test('повтор после лимита PostZen не создаёт втор�
   assert.equal(telegramVideos, 1);
   assert.equal(stateStore.readJson('channel_success.json', null).name, video.name);
 });
+
+
+test('потерянный ответ Telegram блокирует повторную отправку того же видео', async t => {
+  resetState();
+  let telegramVideos = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    const value = String(url);
+    if (value.includes('/sendVideo')) {
+      telegramVideos += 1;
+      throw new Error('socket disconnected after request');
+    }
+    if (value.includes('api.telegram.org')) return jsonResponse({ ok: true, result: { message_id: 1 } });
+    if (value.endsWith('/v1/accounts')) {
+      return jsonResponse({ accounts: [{ _id: 'instagram-1', platform: 'instagram' }] });
+    }
+    if (value.endsWith('/v1/posts')) {
+      return jsonResponse({ post: { _id: 'post-1', status: 'published', platforms: [{ platform: 'instagram', status: 'published' }] } });
+    }
+    throw new Error('Неожиданный сетевой запрос: ' + value);
+  });
+
+  await publish(scenario, video);
+  await publish(scenario, video);
+
+  assert.equal(telegramVideos, 1);
+  const retry = stateStore.readJson('channel_retry.json', null);
+  assert.equal(retry.status, 'unknown');
+  assert.match(retry.last_error, /socket disconnected/);
+  assert.equal(stateStore.readJson('channel_success.json', null), null);
+});

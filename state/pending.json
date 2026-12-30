@@ -1,21 +1,19 @@
 {
- "message_id": 292,
- "created": 1798556832149,
- "status": "publication_failed",
- "attempts": 1,
- "last_update_id": 252399158,
+ "message_id": 298,
+ "created": 1798643274984,
+ "status": "awaiting_approval",
+ "attempts": 0,
+ "last_update_id": 0,
  "s": {
-  "topic": "Сигнал Вау",
-  "caption": "Куда именно смотрел телескоп в тысяча девятьсот семьдесят седьмом году и почему там ничего не нашли? Разбираем поиски источника сигнала в созвездии Стрельца.",
-  "fullCaption": "🔎 Дело №5: Сигнал Вау (серия 2 из 5)\n\nКуда именно смотрел телескоп в тысяча девятьсот семьдесят седьмом году и почему там ничего не нашли? Разбираем поиски источника сигнала в созвездии Стрельца.\n\n#сигналвау #астрономия #космос #делономерпять #загадкивселенной #наука #история #wowsignal #Дело5\n\n🤖 Озвучка и монтаж созданы с помощью ИИ",
-  "engageText": "💬 Для комментариев к этому ролику\n\n📌 Закреплённый комментарий (вставьте сразу после публикации):\nКак вы думаете, мог ли сигнал быть посланием от другой цивилизации? Делитесь мнением в комментариях!\n\n↩️ Готовые ответы:\n1. Если пишут: «Почему сигнал больше не повторился?»\n   Ответ: Это главная загадка истории, ведь телескопы возвращались к этой точке неоднократно, но эфир молчал.\n\n2. Если пишут: «Там точно не было звезд?»\n   Ответ: Звезды в том секторе есть, но ни одна из них не объясняет параметры принятого излучения.\n\n3. Если пишут: «Астрономы проверяли военные спутники?»\n   Ответ: Существуют версии о техногенных помехах, но частота водорода строго защищена от земной связи.\n\n4. Если пишут: «Какое отношение к этому имеет Большое Ухо?»\n   Ответ: Это название радиотелескопа в Огайо, который и зафиксировал ту самую аномалию.\n\n5. Если пишут: «Ждать ли в следующей серии естественные версии?»\n   Ответ: Да, в третьей серии мы подробно разберем все природные гипотезы происхождения."
+  "topic": "Signal Vau",
+  "caption": "Mog li signal Vau okazatsya redkim prirodnym yavleniem, a ne poslaniem razuma? Razbiraem estestvennye versii proiskhozhdeniya zagadochnoy kosmicheskoy anomalii.",
+  "fullCaption": "🔎 Дело №5: Сигнал Вау (серия 3 из 5)\n\nMog li signal Vau okazatsya redkim prirodnym yavleniem, a ne poslaniem razuma? Razbiraem estestvennye versii proiskhozhdeniya zagadochnoy kosmicheskoy anomalii.\n\n#signalvau #Дело5\n\n🤖 Озвучка и монтаж созданы с помощью ИИ",
+  "engageText": "💬 Для комментариев к этому ролику\n\n📌 Закреплённый комментарий (вставьте сразу после публикации):\nЧто, по-вашему, случилось на самом деле? Пишите версию — завтра сверим 👇"
  },
  "v": {
-  "name": "reel_20261229_180641_10dad3d5.mp4",
-  "video_url": "https://kuetoehfagbhhgaevxun.supabase.co/storage/v1/object/public/reels/reel_20261229_180641_10dad3d5.mp4",
-  "credits_text": "Фото: pixabay: Silkester / Pixabay: https://pixabay.com/photos/effelsberg-radio-telescope-telescope-6930896/; pixabay: GabruPawPixels / Pixabay: https://pixabay.com/photos/fennec-desert-sand-sunset-ears-10215590/; pixabay: Sunriseforever / Pixabay: https://pixabay.com/photos/boy-astonishment-surprised-stricken-6618292/",
-  "media_note": "Кадры, прошедшие фильтр сцены: 3 из 7, текстовых карточек: 4"
- },
- "last_attempt": 1798642531724,
- "last_error": "instagram: 402 - {\"error\":\"PLAN_LIMIT:The Free plan includes 20 posts per month and 20 have been used. Upgrade your plan to publish more. Upgrade at https://app.postzen.dev/billing?source=post_limit_error&utm_source=api&utm_medium=error&utm_campaign=post_cap.\",\"code\":\"paymentRequired\",\"reason\":\"freePostLimitExceeded\",\"documentationUrl\":\"https://docs.postzen.dev/api-reference/connect/create-connect-url\",\"dashboardUrl\":\"https://app.postzen.dev/billing\",\"upgradeUrl\":\"https://app.postzen.dev/billing?source=api_post_"
+  "name": "reel_20261230_180718_68f22898.mp4",
+  "video_url": "https://kuetoehfagbhhgaevxun.supabase.co/storage/v1/object/public/reels/reel_20261230_180718_68f22898.mp4",
+  "credits_text": "Фото: pixabay: Silkester / Pixabay: https://pixabay.com/photos/effelsberg-radio-telescope-telescope-6930896/",
+  "media_note": "Кадры, прошедшие фильтр сцены: 1 из 8, текстовых карточек: 7"
+ }
 }

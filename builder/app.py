@@ -851,7 +851,7 @@ def supabase_base() -> str:
     m = re.search(r"/project/([a-z0-9]+)", raw, re.I)
     if "supabase.com" in raw.lower() and m:
         return f"https://{m.group(1).lower()}.supabase.co"
-    raise RuntimeError(f"SUPABASE_URL указан неверно: «{raw[:70]}». Нужен адрес проекта вида https://{raw[:70]}. Нужен адрес проекта вида https://xxxx.supabase.co")
+    raise RuntimeError(f"SUPABASE_URL указан неверно: «{raw[:70]}». Нужен адрес проекта вида https://xxxx.supabase.co")
 
 
 def supabase_headers(content_type=None) -> dict:
@@ -880,7 +880,7 @@ def upload(path: Path, name: str, content_type: str = "video/mp4") -> str:
         elif r.status_code in (401, 403):
             hint = " Проверьте ключ SUPABASE_SERVICE_KEY."
         elif r.status_code == 404 or "Bucket not found" in r.text:
-            hint = f" Похоже, SUPABASE_URL указывает не на проект Supabase."
+            hint = f" Проверьте, что бакет «{SUPABASE_BUCKET}» создан."
         msg = f"Supabase {r.status_code}: {r.text[:300]}.{hint}"
         if r.status_code < 500 and r.status_code != 429:
             raise NoRetry(msg)
@@ -1061,7 +1061,7 @@ def build(req: BuildRequest):
         lap("клипы сцен")
         if SUBTITLES:
             write_ass(events, wd / "subs.ass")
-        (wd / "list.txt").write_text("".join(f"file 's{i}.mp4'\n" for i in range(len(scenes))), encoding="utf-8")
+        (wd / "list.txt").write_text("".join(f"file 's{i}.mp4'\n" for i in range(len(req.scenes))), encoding="utf-8")
         run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "concat.mp4"], cwd=wd); lap("склейка")
         music = pick_music(); out_name = f"reel_{time.strftime('%Y%m%d_%H%M%S')}_{job}.mp4"; cpath = None
         if req.cover:
@@ -1072,7 +1072,7 @@ def build(req: BuildRequest):
             except Exception as e:
                 print(f"[builder] обложка не создана: {e}", flush=True)
         else:
-            print("[builder] обложка не запрошена")
+            print("[builder] обложка не запрошена", flush=True)
         try:
             final_encode(wd, out_name, cursor, music, cpath)
         except Exception as e:

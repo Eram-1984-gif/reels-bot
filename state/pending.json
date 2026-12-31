@@ -1,9 +1,9 @@
 {
  "message_id": 301,
  "created": 1798729516894,
- "status": "awaiting_approval",
- "attempts": 0,
- "last_update_id": 0,
+ "status": "publication_failed",
+ "attempts": 1,
+ "last_update_id": 252399164,
  "s": {
   "topic": "Сигнал Вау",
   "caption": "Почему уникальный сигнал Вау больше никогда не повторился? Разбираем попытки повторного приема в новом видео. Продолжение в следующей серии. Подписывайся, чтобы не пропустить!",
@@ -15,5 +15,7 @@
   "video_url": "https://kuetoehfagbhhgaevxun.supabase.co/storage/v1/object/public/reels/reel_20261231_180455_123f2455.mp4",
   "credits_text": "Фото: pixabay: Silkester / Pixabay: https://pixabay.com/photos/effelsberg-radio-telescope-telescope-6930896/; pixabay: liz0001 / Pixabay: https://pixabay.com/photos/astronomy-university-grove-turn-935658/; pixabay: manolofranco / Pixabay: https://pixabay.com/photos/manhattan-one-world-building-3481654/",
   "media_note": "Кадры, прошедшие фильтр сцены: 3 из 7, текстовых карточек: 4"
- }
+ },
+ "last_attempt": 1798730135633,
+ "last_error": "instagram: 402 - {\"error\":\"PLAN_LIMIT:The Free plan includes 10 posts per month and 20 have been used. Upgrade your plan to publish more. Upgrade at https://app.postzen.dev/billing?source=post_limit_error&utm_source=api&utm_medium=error&utm_campaign=post_cap.\",\"code\":\"paymentRequired\",\"reason\":\"freePostLimitExceeded\",\"documentationUrl\":\"https://docs.postzen.dev/api-reference/connect/create-connect-url\",\"dashboardUrl\":\"https://app.postzen.dev/billing\",\"upgradeUrl\":\"https://app.postzen.dev/billing?source=api_post_"
 }

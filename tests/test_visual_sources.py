@@ -74,6 +74,15 @@ class VisualSourceTests(unittest.TestCase):
         )
         self.assertTrue(app._photo_matches(telescope, "desert", "Сигнал Вау"))
 
+    def test_wow_signal_rejects_one_world_observation_deck(self):
+        hit = app._photo(
+            "pixabay", "3481654", "https://example.test/manhattan.jpg", 1200, 1600,
+            "manhattan, one world, building, One World Observatory, skyscraper",
+            "Author / Pixabay",
+        )
+        self.assertFalse(app._photo_matches(hit, "observatory", "Сигнал Вау"))
+        self.assertFalse(app._photo_matches(hit, "radio telescope", "Сигнал Вау"))
+
     def test_short_scene_word_wow_is_not_discarded(self):
         hit = app._photo("commons", "wow", "https://example.test/wow.jpg", 1200, 1600,
                          "Wow signal printout", "Author")

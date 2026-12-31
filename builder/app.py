@@ -82,6 +82,8 @@ _VISUAL_DISAMBIGUATION = (
             "railway", "railroad", "train", "locomotive", "traffic light",
             "signal system", "audio", "wow flutter", "sound mixer", "concert",
             "fennec", "fox", "desert", "sand", "sunset", "animal",
+            "one world", "world observatory", "world trade center",
+            "manhattan", "skyscraper", "observation deck", "city skyline",
             "фенек", "лиса", "лисица", "пустыня", "песок", "животное",
         ),
     },
